@@ -1,0 +1,13 @@
+import Foundation
+
+extension Journal {
+    static let labels = ["chatOpened":"打开对话","chatSent":"发出对话","chatReceived":"收到模型回复","chatDisplayed":"回复首次展示","chatFailed":"对话请求失败","chatCancelled":"取消对话请求",
+        "roamingChanged":"漫游开关","pressBegan":"按下角色","touch":"触摸","drag":"开始拖动","dragRelease":"放手","feed":"投喂","sleep":"让鱼打盹",
+        "stroll":"自主散步意图","personaDecision":"人格决策","animationStarted":"动画开始","animationContinued":"沿用当前动画",
+        "animationDrawn":"动画首次绘制","animationEnded":"动画播完","animationInterrupted":"动画被打断",
+        "animationPass":"动画循环一轮","idleReturned":"返回待机","walkStarted":"开始位移","walkEnded":"完成散步",
+        "walkSkipped":"未能起步","walkInterrupted":"散步被打断","bubbleRequested":"气泡请求","bubbleDrawn":"气泡首次绘制",
+        "bubbleEnded":"气泡结束","soundRequested":"播放提示音请求","hidden":"收起","shown":"叫回","menuOpened":"打开菜单",
+        "launched":"应用启动","quit":"应用退出","started":"开始试记","paused":"暂停试记","resumed":"恢复试记",
+        "mute":"关闭提示音","unmute":"开启提示音","displaySleep":"系统休眠","displayWake":"系统唤醒","trackingGap":"记录故障后恢复"]
+}

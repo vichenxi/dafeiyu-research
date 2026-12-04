@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>大肥鱼 · 观察手记</title><link rel="stylesheet" href="style.css"><script defer src="app.js"></script></head>
+<body><aside>
+<div class="brand"><span class="seal">鲸</span><div>大肥鱼<small>观察手记</small></div></div>
+<nav aria-label="后台导航"><button data-page="home" aria-current="page"><i>◷</i>状态总览</button><button data-page="events"><i>≡</i>交互时间线</button><button data-page="affect"><i>❋</i>情绪与人格</button><button data-page="settings"><i>⚙</i>对话接口</button></nav>
+<div class="railfoot"><span class="dot"></span> 本机研究后台<small>大肥鱼 · v0.4</small></div></aside>
+<main><header><div><div id="date"></div><h1 id="heading">状态总览</h1></div><span id="connection" role="status">正在连接</span></header>
+<section id="home">
+<div class="topgrid"><article class="portrait"><div><p class="caption">桌面角色</p><h2>大肥鱼</h2><p id="pose">读取中</p></div><img src="fish.webp" alt="大肥鱼的默认立绘"></article>
+<article class="card"><h2>此刻的心境</h2><p id="mood" class="mood">—</p><div class="pad"></div></article></div>
+<div class="stats"><div title="触摸、拖动、投喂与打盹指令的合计">参与者动作<strong id="human">—</strong></div><div>漫游出发<strong id="trips">—</strong></div><div>日志事件<strong id="total">—</strong></div></div>
+<article class="card"><div class="bar"><h2>最近事件</h2><button class="link" data-to="events">查看时间线 →</button></div><div id="recent"></div></article>
+</section>
+<section id="events" hidden><div class="bar tools"><input id="query" type="search" placeholder="搜索动作、日期、会话或事件 ID" aria-label="搜索全部记录"><a href="events.csv" download>导出 CSV</a><a href="events.json" download>导出 JSON</a></div>
+<article class="card"><div class="bar"><h2>事件记录</h2><small id="nrows"></small></div><div id="rows"></div></article></section>
+<section id="affect" hidden><div class="topgrid"><article class="card"><p class="caption">ALMA · PAD</p><h2 id="mood2">心境</h2><div class="pad"></div></article>
+<article class="card"><h2>短期情绪</h2><div id="emotionlist"></div></article></div>
+<article class="card profile"><h2>基线人格</h2><p id="bio"></p><p id="version" class="caption"></p><p class="note">这些数值表示大肥鱼的模拟状态。角色根据桌面事件更新短期情绪，心境会随时间逐步回到基线。</p></article></section>
+<section id="settings" hidden><form id="providerForm" class="card config">
+<h2>连接 DeepSeek</h2><p class="note" id="keyState">正在读取配置…</p>
+<fieldset id="providerFields" disabled>
+<label>服务地址<input id="providerBase" type="url" required value="https://api.deepseek.com" autocomplete="off"></label>
+<label>模型名称<input id="providerModel" required value="deepseek-flash" list="models" maxlength="96"><datalist id="models"><option value="deepseek-flash"></option><option value="deepseek-v4-pro"></option></datalist></label>
+<label>API 密钥<input id="providerKey" type="password" maxlength="512" autocomplete="new-password" placeholder="输入密钥"></label>
+<label>补充说话偏好（可选）<textarea id="providerStyle" rows="2" maxlength="600" placeholder="例如：平时回一两句，我追问时再展开。"></textarea></label>
+<label class="check"><input id="allowChat" type="checkbox"><span>允许以此密钥连接 <strong id="providerHost">api.deepseek.com</strong>。发送内容包括我写的消息、最近六轮对话、角色设定和大肥鱼当前的模拟状态。</span></label>
+<label class="check"><input id="logChat" type="checkbox"><span>本地试记开启时记录对话事件、模型与人格版本。研究时间线仅显示元数据。</span></label>
+<p class="note">聊天原文留在本次窗口，关闭窗口或保存接口设置时清空。测试连接只向服务查询模型列表。</p>
+<div class="actions"><button type="submit" class="primary">保存设置</button><button id="testProvider" type="button">测试已保存连接</button><button id="removeProvider" type="button">移除密钥与设置</button></div>
+</fieldset><p id="providerNote" role="status" aria-live="polite"></p></form></section>
+<p class="error" id="error" role="alert"></p></main></body></html>

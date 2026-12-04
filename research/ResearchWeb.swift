@@ -1,0 +1,170 @@
+import Foundation
+import Network
+
+/// Capability-scoped localhost console. Launch URLs expire when the pet exits.
+final class ResearchWeb {
+    private let chat: FishChat
+    private let folder: URL
+    private let snapshot: () -> [String:Any]
+    private let token = UUID().uuidString
+    private let reads = DispatchQueue(label: "dafeiyu.web.reads", qos: .utility)
+    private var listener: NWListener?
+    private var pending: [(Result<URL,Error>) -> Void] = []
+    private(set) var url: URL?
+    init(journal: Journal, chat: FishChat, snapshot: @escaping () -> [String:Any]) {
+        self.chat = chat
+        folder = journal.folder
+        self.snapshot = snapshot
+    }
+    func start(_ done: @escaping (Result<URL,Error>) -> Void) {
+        if let url = url { done(.success(url)); return }
+        pending.append(done)
+        guard listener == nil else { return }
+        do {
+            let parameters = NWParameters.tcp
+            parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+            let service = try NWListener(using: parameters)
+            listener = service
+            service.stateUpdateHandler = { [weak self, weak service] state in
+                guard let self = self else { return }
+                switch state {
+                case .ready:
+                    guard let port = service?.port else { return }
+                    let url = URL(string:"http://127.0.0.1:\(port.rawValue)/\(self.token)/")!
+                    self.url = url
+                    self.finish(.success(url))
+                case .failed(let error):
+                    service?.cancel()
+                    self.listener = nil
+                    self.url = nil
+                    self.finish(.failure(error))
+                default: break
+                }
+            }
+            service.newConnectionHandler = { [weak self] connection in
+                connection.start(queue: .main)
+                self?.receive(connection, buffer: Data())
+            }
+            service.start(queue: .main)
+        } catch { listener = nil; finish(.failure(error)) }
+    }
+    private func finish(_ result: Result<URL,Error>) {
+        let callbacks = pending
+        pending.removeAll()
+        for done in callbacks { done(result) }
+    }
+    private func receive(_ connection: NWConnection, buffer: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] data, _, ended, error in
+            guard let self = self, error == nil, let data = data else { connection.cancel(); return }
+            let bytes = buffer + data
+            guard bytes.count <= 16384 else { connection.cancel(); return }
+            let separator = Data("\r\n\r\n".utf8)
+            guard let split = bytes.range(of:separator) else {
+                if ended { connection.cancel() } else { self.receive(connection,buffer:bytes) }
+                return
+            }
+            guard let head = String(data:bytes[..<split.lowerBound],encoding:.utf8) else { connection.cancel(); return }
+            let lines = head.components(separatedBy:"\r\n")
+            var headers: [String:String] = [:]
+            for line in lines.dropFirst() {
+                let field = line.split(separator:":",maxSplits:1,omittingEmptySubsequences:false)
+                guard field.count == 2 else { connection.cancel(); return }
+                let name = field[0].lowercased()
+                guard headers[name] == nil else { connection.cancel(); return }
+                headers[name] = field[1].trimmingCharacters(in:.whitespaces)
+            }
+            guard headers["transfer-encoding"] == nil, let length = Int(headers["content-length"] ?? "0"),
+                  (0...8192).contains(length) else { connection.cancel(); return }
+            let body = Data(bytes[split.upperBound...])
+            if body.count < length && !ended { self.receive(connection,buffer:bytes); return }
+            guard body.count == length else { connection.cancel(); return }
+            self.route(connection,lines[0],headers,body)
+        }
+    }
+    private func route(_ connection: NWConnection, _ request: String, _ headers: [String:String], _ body: Data) {
+        let parts = request.split(separator:" ")
+        guard parts.count == 3, let port = url?.port, headers["host"] == "127.0.0.1:\(port)",
+              let target = URLComponents(string:String(parts[1])), target.host == nil,
+              target.path.hasPrefix("/" + token + "/") else {
+            send(connection,"404 Not Found","text/plain",Data()); return
+        }
+        let path = String(target.path.dropFirst(token.count + 2))
+        if parts[0] == "POST" {
+            guard headers["origin"] == "http://127.0.0.1:\(port)", headers["x-fish-console"] == "settings",
+                  headers["content-type"]?.lowercased().hasPrefix("application/json") == true,
+                  let input = try? JSONSerialization.jsonObject(with:body) as? [String:Any] else {
+                send(connection,"403 Forbidden","text/plain",Data()); return
+            }
+            do {
+                switch path {
+                case "api/settings": try chat.save(input)
+                case "api/settings/remove": try chat.disconnect()
+                case "api/settings/test":
+                    chat.testConnection { result in
+                        switch result {
+                        case .success(let message): self.json(connection,["message":message])
+                        case .failure(let error): self.json(connection,["message":error.localizedDescription],"400 Bad Request")
+                        }
+                    }
+                    return
+                default: send(connection,"404 Not Found","text/plain",Data()); return
+                }
+                json(connection,try chat.config().publicFields)
+            } catch { json(connection,["message":error.localizedDescription],"400 Bad Request") }
+            return
+        }
+        guard parts[0] == "GET" else { send(connection,"405 Method Not Allowed","text/plain",Data()); return }
+        if path == "api/settings" {
+            do { json(connection,try chat.config().publicFields) }
+            catch { json(connection,["message":error.localizedDescription],"503 Service Unavailable") }
+            return
+        }
+        let needle = String((target.queryItems?.first(where: { $0.name == "q" })?.value ?? "").prefix(256))
+        let live = path == "api/status" ? snapshot() : [:]
+        reads.async {
+            do {
+                var data: Data
+                var type: String
+                var attachment = ""
+                switch path {
+                case "", "style.css","app.js","fish.webp":
+                    let base = Bundle.main.resourceURL!
+                    let file = path == "fish.webp" ? base.appendingPathComponent("assets/pet/idle/idle_001.webp") :
+                        base.appendingPathComponent("web").appendingPathComponent(path.isEmpty ? "index.html" : path)
+                    data = try Data(contentsOf: file)
+                    type = ["":"text/html; charset=utf-8","style.css":"text/css","app.js":"application/javascript","fish.webp":"image/webp"][path]!
+                case "api/status","api/events","events.csv","events.json":
+                    let journal = try Journal(reading:self.folder)
+                    type = "application/json"
+                    switch path {
+                    case "api/status":
+                        var status = live
+                        status["counts"] = try journal.totals()
+                        status["labels"] = Journal.labels
+                        data = try JSONSerialization.data(withJSONObject:status)
+                    case "api/events":
+                        let types = Journal.labels.filter { !needle.isEmpty && $0.value.localizedCaseInsensitiveContains(needle) }.map(\.key)
+                        data = try JSONSerialization.data(withJSONObject:journal.rows(recentOnly:true,matching:needle,types:types))
+                    default:
+                        let csv = path.hasSuffix(".csv")
+                        data = try journal.export(csv:csv)
+                        if csv { type = "text/csv; charset=utf-8" }
+                        attachment = "Content-Disposition: attachment; filename=\"\(path)\"\r\n"
+                    }
+                default: self.send(connection,"404 Not Found","text/plain",Data()); return
+                }
+                self.send(connection,"200 OK",type,data,attachment)
+            } catch { self.send(connection,"500 Internal Server Error","text/plain",Data("Read failed".utf8)) }
+        }
+    }
+    private func json(_ connection: NWConnection, _ object: [String:Any], _ status: String = "200 OK") {
+        send(connection,status,"application/json",(try? JSONSerialization.data(withJSONObject:object)) ?? Data())
+    }
+    private func send(_ connection: NWConnection,_ status: String,_ type: String,_ data: Data,_ extra: String = "") {
+        let headers = ["HTTP/1.1 " + status,"Content-Type: " + type,"Content-Length: \(data.count)",
+                       "Cache-Control: no-store","Connection: close","X-Content-Type-Options: nosniff",
+                       "Referrer-Policy: same-origin","Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"]
+        let packet = Data((headers.joined(separator:"\r\n") + "\r\n" + extra + "\r\n").utf8) + data
+        connection.send(content:packet,completion:.contentProcessed { _ in connection.cancel() })
+    }
+}

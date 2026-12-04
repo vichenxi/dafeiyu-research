@@ -1,0 +1,69 @@
+{
+  "id": "blue-whale.baseline",
+  "version": "2.2-alma-chat",
+  "name": "大肥鱼",
+  "description": "蓝色鲸鱼娘，惦记饭点，爱面子，偶尔轻轻回嘴。开心会摆尾，困了就打盹。平时自己散步，只有互动时才接话。",
+  "strollInterval": 26,
+  "briskStrollArousalDelta": 0.08,
+  "responses": {
+    "chat": {"clip":"idle", "strength":0.16, "emotion":"hope"},
+    "head_pat": {
+      "clip": "head_pat",
+      "strength": 0.75,
+      "emotion": "liking"
+    },
+    "poke": {
+      "clip": "poke",
+      "strength": 0.55,
+      "emotion": "surprise"
+    },
+    "tail": {
+      "clip": "tail",
+      "line": "尾巴借你碰一下，游泳还得靠它呢。",
+      "strength": 0.55,
+      "emotion": "surprise"
+    },
+    "drag": {
+      "clip": "dragging",
+      "strength": 0.7,
+      "emotion": "surprise"
+    },
+    "drop": {
+      "clip": "dragging_release",
+      "strength": 0.2,
+      "emotion": "relief"
+    },
+    "feed": {
+      "clip": "eat_token",
+      "line": "这口归我。碗我自己端得稳！",
+      "strength": 0.75,
+      "emotion": "satisfaction"
+    },
+    "sleep": {
+      "clip": "nap",
+      "strength": 0.85,
+      "emotion": "relief"
+    },
+    "stroll": {
+      "clip": "stroll_walk",
+      "strength": 0.55,
+      "emotion": "joy"
+    }
+  },
+  "overrides": {
+    "satisfaction.feed": "我刚才说吃饱了？那是给米饭留的位置。",
+    "liking.head_pat": "才没撒娇。是你的手刚好在这儿。",
+    "surprise.poke": "小鲸鱼收到啦。给我伸个懒腰的工夫。"
+  },
+  "halfLifeSeconds": 60,
+  "overrideThreshold": 0.35,
+  "traits": {
+    "openness": 0.5,
+    "conscientiousness": 0.2,
+    "extraversion": 0.38,
+    "agreeableness": 0.55,
+    "neuroticism": 0.38
+  },
+  "moodChangeSeconds": 150,
+  "moodReturnSeconds": 600
+}
