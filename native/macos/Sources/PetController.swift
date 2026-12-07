@@ -558,6 +558,8 @@ final class PetController: NSObject {
     }
 
     let standalone: Bool
+    /// Called only for actual desktop gait displacement. Points are screen-space pet centers.
+    var onRoamStep: ((CGPoint, CGPoint) -> Void)?
     var onPetDraw: (() -> Void)?
     var onBubbleDraw: (() -> Void)?
     var onOverlayClear: (() -> Void)?
@@ -576,6 +578,7 @@ final class PetController: NSObject {
 
     @objc private func screenParametersChanged() {
         if standalone {
+            if riceBowl != nil { report("input", ["type":"rice-display-changed"]) }
             if stopRoaming() { report("input", ["type":"display-route-reset"]) }
             resetRoamHome()
         }
@@ -594,15 +597,17 @@ final class PetController: NSObject {
     }
 
     private var savingPower: Bool {
-        powerSaving && !dragging && fling == nil && walk?.gait == nil && squashStartedAt == nil
+        powerSaving && !dragging && fling == nil && walk?.gait == nil && riceChase == nil && squashStartedAt == nil
             && CACurrentMediaTime() - lastTouch > Self.powerSavingIdle
     }
 
     private func startAnimTimer() {
         animTimer?.invalidate()
-        animTimer = Timer.scheduledTimer(withTimeInterval: animationInterval, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: animationInterval, repeats: true) { [weak self] _ in
             self?.tick()
         }
+        animTimer = timer
+        RunLoop.main.add(timer, forMode:riceBowl == nil ? .default : .common)
     }
 
     private func startTimers() {
@@ -646,6 +651,7 @@ final class PetController: NSObject {
               let image = frameImage(for: model.frame) else { return false }
         let width = image.size.width * pet.width / maxFrameWidth
         let destination = CGRect(x: pet.midX - width / 2, y: pet.minY, width: width, height: pet.height)
+        if noseBubble(at:CACurrentMediaTime())?.contains(viewPoint) == true { return true }
         var point = viewPoint
         if facingRight { point.x = 2 * pet.midX - point.x }
         return image.hitTest(CGRect(origin: point, size: CGSize(width: 1, height: 1)),
@@ -680,12 +686,12 @@ final class PetController: NSObject {
         let wasBubbleVisible = lastTickBubbleVisible
         // The daemon decides what follows each pass; report it. A docked pet
         // holds still.
-        if walk?.gait == nil, dockEdge == nil || dockEngaged, let ended = model.advance(elapsedMs: reducedMotion ? 0 : Int((Double(elapsed) * playbackSpeed).rounded())) {
+        if walk?.gait == nil, riceChase == nil, dockEdge == nil || dockEngaged, let ended = model.advance(elapsedMs: reducedMotion ? 0 : Int((Double(elapsed) * playbackSpeed).rounded())) {
             report("pass", ["clip": ended])
         }
         easeTilt()
         syncFrameTransition(previousFrame: previousFrame, previousClip: previousClip)
-        let moving = advanceFling(elapsedMs: elapsed) || advanceWalk(elapsedMs: elapsed) || squashActive()
+        let moving = advanceFling(elapsedMs: elapsed) || advanceWalk(elapsedMs: elapsed) || advanceRiceChase(elapsedMs: elapsed) || squashActive()
         var overlayExpired = false
         if let deadline = overlayDeadlineMs, now >= deadline {
             clearOverlay()
@@ -705,7 +711,13 @@ final class PetController: NSObject {
         // Repaint only when something visible changed. A static (or docked,
         // or reduced-motion) pet must not be redrawn at the animation poll
         // rate, which used to be ~71 Hz.
-        let repaint = model.frame != previousFrame
+        let bubbleRepaint: Bool
+        if let pop = poppedNoseBubble {
+            let duration = model.activeClipName == "blanket_sleep" ? SleepNoseBubble.restoreDuration : SleepNoseBubble.burstDuration
+            if CACurrentMediaTime() - pop.time >= duration { poppedNoseBubble = nil }
+            bubbleRepaint = !reducedMotion || poppedNoseBubble == nil
+        } else { bubbleRepaint = false }
+        let repaint = bubbleRepaint || model.frame != previousFrame
             || model.activeClipName != previousClip
             || tilt != previousTilt
             || fadeFromFrame != nil
@@ -764,6 +776,7 @@ final class PetController: NSObject {
         // Reduced motion never advances frames, so a one-shot success/error
         // clip would freeze on its first frame; rest on the end pose instead.
         guard model.play(clip, loop: message["loop"] as? Bool, settleLastFrame: reducedMotion) else { return }
+        if clip == "blanket_sleep", previousClip != clip { poppedNoseBubble = nil }
         if dragging || clip.hasPrefix("dragging") {
             fadeFromFrame = nil
         } else {
@@ -902,12 +915,41 @@ final class PetController: NSObject {
 
     // MARK: - Interaction
 
-    func beginPress() {
-        if standalone { report("input", ["type":"press"]) }
+    private enum NosePress { case ordinary, visible, recovering }
+    private var nosePress: NosePress = .ordinary
+    private var poppedNoseBubble: (pose: SleepNoseBubble, rect: CGRect, time: TimeInterval)?
+
+    private func noseBubble(at now: TimeInterval) -> SleepNoseBubble? {
+        guard standalone, model.activeClipName == "blanket_sleep", !dragging else { return nil }
+        let angle = PetGeometry.dockAngle(edge:dockEdge,engaged:dockEngaged) + tilt
+        return SleepNoseBubble.pose(frame:model.frameIndex, count:model.activeClip.frames.count,
+                                    in:petRect(), mirrored:facingRight, angle:angle,
+                                    sincePop:poppedNoseBubble.map { now - $0.time }, reducedMotion:reducedMotion)
+    }
+
+    func sleepBubbleCenter() -> CGPoint? {
+        guard let pose = noseBubble(at:CACurrentMediaTime()), pose.contains(pose.center) else { return nil }
+        return pose.center
+    }
+
+    func beginPress(at point: NSPoint? = nil) {
+        guard standalone else { return }
+        let now = CACurrentMediaTime()
+        nosePress = .ordinary
+        if let point, model.activeClipName == "blanket_sleep",
+           let pop = poppedNoseBubble, now-pop.time < SleepNoseBubble.restoreDuration,
+           pop.pose.anchored(from:pop.rect,to:petRect()).contains(point) || noseBubble(at:now)?.contains(point) == true {
+            nosePress = .recovering
+        } else if let point, noseBubble(at:now)?.contains(point) == true {
+            nosePress = .visible
+        }
+        if nosePress == .ordinary { report("input", ["type":"press"]) }
+        else { report("input", ["type":"press","region":"sleep_bubble"]) }
     }
 
     func beginDrag() {
         guard !dragging else { return }
+        nosePress = .ordinary
         endWalk(report: false)
         dragging = true
         // The drag must keep receiving mouseDragged even when the pointer
@@ -998,6 +1040,17 @@ final class PetController: NSObject {
 
     /// Report which part of the pet was clicked; the daemon reacts.
     func handleClick(at point: NSPoint, clickCount: Int) {
+        let startedOn = nosePress
+        nosePress = .ordinary
+        if startedOn == .recovering { return }
+        if startedOn == .visible {
+            let now = CACurrentMediaTime()
+            guard let pose = noseBubble(at:now), pose.contains(point) else { return }
+            poppedNoseBubble = (pose, petRect(), now)
+            contentView?.needsDisplay = true
+            report("input", ["type":"sleep-bubble-pop"])
+            return
+        }
         // Every click reacts on its own, including the second of a quick
         // pair, as in dsh-pet-indesktop.
         let rect = petRect()
@@ -1278,7 +1331,7 @@ final class PetController: NSObject {
         case "play":
             play(message)
         case "walk":
-            startWalk(message["clip"] as? String)
+            startWalk(message["clip"] as? String, visitPointer: message["visitPointer"] as? Bool == true)
         case "dock":
             setDock(message["edge"] as? String, engaged: message["engaged"] as? Bool == true)
         case "balance":
@@ -1427,6 +1480,120 @@ final class PetController: NSObject {
         let durationMs: Double
         var elapsedMs: Double = 0
     }
+    private(set) var riceBowl: RiceBowl?
+    private struct RiceChase {
+        let lead: Int
+        let cycle: Int
+        let count: Int
+        let frameMs: Int
+        let stride: CGFloat
+        var turnMs: Double = 0
+        var distance: CGFloat = 0
+        var velocity: CGFloat = 0
+        var settlingMs: Double?
+    }
+    private var riceChase: RiceChase?
+    private var riceReach: CGFloat { max(26, petWidth * 0.17) }
+    private var fishCenter: CGPoint { CGPoint(x:petX+petWidth/2,y:petY+petHeight/2) }
+
+    @discardableResult
+    func showRiceBowl() -> Bool {
+        guard standalone, panel?.isVisible == true, riceBowl == nil, !dragging, !noMove,
+              dockEdge == nil, fling == nil, model.clips["stroll_run"] != nil else { return false }
+        let screen = currentScreenFrame()
+        // Keep the bowl and the approaching pet on the same usable display.
+        let marginX = min(screen.width/2,max(28,petWidth/2))
+        let marginY = min(screen.height/2,max(24,petHeight/2))
+        let area = screen.insetBy(dx:marginX,dy:marginY)
+        let from = fishCenter
+        let side: CGFloat = from.x <= screen.midX ? 1 : -1
+        let bowl = RiceBowl(near:CGPoint(x:from.x+side*(riceReach+38),y:from.y),area:area)
+        riceBowl = bowl
+        bowl.onMove = { [weak self] first in
+            guard let self else { return }
+            if first { self.report("input",["type":"rice-moved"]) }
+            self.riceTargetChanged()
+        }
+        bowl.onCancel = { [weak self] in self?.report("input",["type":"rice-cancel"]) }
+        // Keep animating while the AppKit mouse-tracking run loop owns a drag.
+        startAnimTimer()
+        bowl.orderFrontRegardless()
+        return true
+    }
+
+    func dismissRiceBowl() {
+        riceChase = nil
+        riceBowl?.onMove = nil
+        riceBowl?.onCancel = nil
+        riceBowl?.close()
+        riceBowl = nil
+        if !quitting { startAnimTimer() }
+        facingRight = false
+    }
+
+    private func riceTargetChanged() {
+        guard let target = riceBowl?.center,
+              riceChase == nil || riceChase?.settlingMs != nil,
+              hypot(target.x-fishCenter.x,target.y-fishCenter.y) > riceReach+8,
+              let gait = (manifest["moveClips"] as? [String:[String:Any]])?["stroll_run"],
+              let lead = gait["leadFrames"] as? Int, let cycle = gait["cycleFrames"] as? Int,
+              let stride = Self.doubleValue(gait["stride"]), let clip = model.clips["stroll_run"],
+              lead >= 0, cycle > 0, lead+cycle < clip.frames.count, clip.frameMs > 0, stride > 0 else { return }
+        riceChase = RiceChase(lead:lead,cycle:cycle,count:clip.frames.count,frameMs:clip.frameMs,
+                              stride:CGFloat(stride)*scale*pixelScale)
+        if abs(target.x-fishCenter.x) > 3 { facingRight = target.x > fishCenter.x }
+        report("input",["type":"rice-chase"])
+    }
+
+    /// The moving target never restarts the run cycle. Feet advance by the
+    /// distance actually covered, including when the bowl reverses direction.
+    private func advanceRiceChase(elapsedMs:Int) -> Bool {
+        guard var chase = riceChase, let target = riceBowl?.center else { return false }
+        let dt = Double(min(elapsedMs,48))*playbackSpeed
+        if let settling = chase.settlingMs {
+            chase.settlingMs = settling+dt
+            let frame = chase.lead+chase.cycle+Int(settling / Double(chase.frameMs))
+            if frame >= chase.count || reducedMotion {
+                riceChase = nil
+                facingRight = false
+                report("input",["type":"rice-settled"])
+            } else {
+                riceChase = chase
+                model.showFrame(at:frame)
+            }
+            return true
+        }
+        if !reducedMotion && chase.turnMs < Double(chase.lead*chase.frameMs) {
+            model.showFrame(at:Int(chase.turnMs / Double(chase.frameMs)))
+            chase.turnMs += dt
+            riceChase = chase
+            return true
+        }
+        let from = fishCenter
+        let dx = target.x-from.x, dy = target.y-from.y
+        let distance = hypot(dx,dy)
+        let remaining = max(0,distance-riceReach)
+        let speed = chase.stride*1000 / CGFloat(chase.cycle*chase.frameMs)
+        let acceleration = speed*5
+        let seconds = CGFloat(dt)/1000
+        chase.velocity = min(speed,chase.velocity+acceleration*seconds,sqrt(2*acceleration*remaining))
+        let travel = min(remaining,chase.velocity*seconds)
+        if travel > 0 && distance > 0 {
+            if abs(dx)>4 { facingRight = dx>0 }
+            moveToPet(petX+dx*travel/distance,petY+dy*travel/distance)
+            chase.distance += hypot(fishCenter.x-from.x,fishCenter.y-from.y)
+        }
+        if !reducedMotion {
+            model.showFrame(at:chase.lead + Int(chase.distance/chase.stride*CGFloat(chase.cycle)) % chase.cycle)
+        }
+        if hypot(target.x-fishCenter.x,target.y-fishCenter.y) <= riceReach+0.5 {
+            chase.settlingMs = 0
+            riceChase = chase
+            report("input",["type":"rice-reached"])
+        } else { riceChase = chase }
+        return true
+    }
+
     private var walk: Walk?
     private var roamHome: CGPoint?
     private var roamLeg = 0
@@ -1476,7 +1643,7 @@ final class PetController: NSObject {
     }
 
     /// Walk across the desktop while `clip` loops; say when done.
-    private func startWalk(_ clip: String?) {
+    private func startWalk(_ clip: String?, visitPointer: Bool = false) {
         let moves = manifest["moveClips"] as? [String: Any]
         guard let clip = clip, let source = moves?[clip] as? [String: Any], let frames = model.clips[clip],
               !noMove, !reducedMotion, !dragging, fling == nil, dockEdge == nil else {
@@ -1489,7 +1656,18 @@ final class PetController: NSObject {
             let home = roamHome ?? origin
             roamHome = home
             let returning = roamLeg == 2
-            let target = desktopDestination(from: origin, home: home, screen: screen, returning: returning)
+            var target = desktopDestination(from: origin, home: home, screen: screen, returning: returning)
+            var route = returning ? "return" : "explore"
+            if visitPointer && !returning {
+                let cursor = NSEvent.mouseLocation
+                let center = CGPoint(x:petX + petWidth/2,y:petY + petHeight/2)
+                if screen.contains(cursor), hypot(cursor.x-center.x,cursor.y-center.y) > 95 {
+                    let offset: CGFloat = center.x < cursor.x ? -42 : 42
+                    target.x = min(max(screen.minX,cursor.x+offset-petWidth/2),max(screen.minX,screen.maxX-petWidth))
+                    target.y = min(max(screen.minY,cursor.y-petHeight/2),max(screen.minY,screen.maxY-petHeight))
+                    route = "visit"
+                }
+            }
             let dx = target.x - origin.x
             let dy = target.y - origin.y
             let distance = hypot(dx, dy)
@@ -1505,7 +1683,7 @@ final class PetController: NSObject {
             let count = max(1, Int((distance / strideLength).rounded()))
             let gait = PetMotion.DesktopGait(lead: lead, cycle: cycle, frameCount: frames.frames.count,
                                              frameMs: frames.frameMs, strides: count)
-            walk = Walk(clip: clip, gait: gait, route: returning ? "return" : "explore",
+            walk = Walk(clip: clip, gait: gait, route: route,
                         startY: petY, rise: dy, startX: petX, distance: dx,
                         loops: count, curve: [], durationMs: gait.durationMs)
             if abs(dx) > 1 { facingRight = dx > 0 }
@@ -1543,8 +1721,12 @@ final class PetController: NSObject {
             walk = current
             model.showFrame(at: after.frame)
             if after.progress != before.progress {
+                let from = CGPoint(x:petX + petWidth/2,y:petY + petHeight/2)
                 moveToPet(current.startX + current.distance * after.progress, startY + current.rise * after.progress)
                 if before.progress == 0 { report("input", ["type":"walk-start", "route":current.route]) }
+                let to = CGPoint(x:petX + petWidth/2,y:petY + petHeight/2)
+                if from != to { onRoamStep?(from,to) }
+                if walk == nil { return true }
             }
             for _ in before.completedStrides..<after.completedStrides { report("pass", ["clip":current.clip]) }
         } else {
@@ -1643,6 +1825,8 @@ final class PetController: NSObject {
         overlayDeadlineMs = Self.nowMs() + ttlMs
     }
 
+    func dismissCharacterLine() { clearOverlay(); contentView?.needsDisplay = true }
+
     private func clearOverlay() {
         onBubbleDraw = nil
         let acknowledge = onOverlayClear
@@ -1717,6 +1901,58 @@ final class PetController: NSObject {
 
     // MARK: - Drawing
 
+    private func drawNoseBubble(alpha: CGFloat) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let now = CACurrentMediaTime()
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        if let pose = noseBubble(at:now) {
+            let center = pose.center, r = pose.radius
+            let rect = CGRect(x:center.x-r, y:center.y-r, width:2*r, height:2*r)
+            ctx.saveGState()
+            ctx.setAlpha(alpha * pose.opacity)
+            ctx.addEllipse(in:rect)
+            ctx.clip()
+            if let gradient = Self.noseGradient {
+                let highlight = CGPoint(x:center.x-0.35*r,y:center.y-0.35*r)
+                ctx.drawRadialGradient(gradient, startCenter:highlight, startRadius:0, endCenter:center,
+                                       endRadius:r, options:[.drawsAfterEndLocation])
+            }
+            ctx.restoreGState()
+            ctx.setAlpha(alpha * pose.opacity)
+            ctx.setStrokeColor(CGColor(red:0.35,green:0.58,blue:0.73,alpha:0.75))
+            ctx.setLineWidth(max(0.5, r*0.11))
+            ctx.strokeEllipse(in:rect)
+            ctx.setStrokeColor(CGColor(gray:1,alpha:0.94))
+            ctx.setLineWidth(max(0.5, r*0.15))
+            ctx.setLineCap(.round)
+            ctx.addArc(center:center,radius:r*0.7,startAngle:3.68,endAngle:4.85,clockwise:false)
+            ctx.strokePath()
+        }
+        if let pop = poppedNoseBubble, !reducedMotion {
+            let t = CGFloat((now-pop.time)/SleepNoseBubble.burstDuration)
+            guard (0..<1).contains(t) else { return }
+            let burst = pop.pose.anchored(from:pop.rect,to:petRect())
+            ctx.setAlpha(1-t)
+            ctx.setLineCap(.round)
+            ctx.setLineWidth(max(0.8,burst.radius*0.15))
+            ctx.setStrokeColor(CGColor(red:0.47,green:0.78,blue:0.89,alpha:1))
+            for i in 0..<6 {
+                let a = CGFloat(i) * .pi / 3
+                let inner = burst.radius * (0.8 + t*1.3)
+                let outer = inner + burst.radius * 0.45 * (1-t)
+                ctx.move(to:CGPoint(x:burst.center.x+cos(a)*inner,y:burst.center.y+sin(a)*inner))
+                ctx.addLine(to:CGPoint(x:burst.center.x+cos(a)*outer,y:burst.center.y+sin(a)*outer))
+            }
+            ctx.strokePath()
+        }
+    }
+
+    private static let noseGradient = CGGradient(colorsSpace:CGColorSpaceCreateDeviceRGB(),
+        colors:[CGColor(red:0.97,green:1,blue:1,alpha:0.22),
+                CGColor(red:0.60,green:0.85,blue:0.94,alpha:0.39),
+                CGColor(red:0.49,green:0.77,blue:0.90,alpha:0.72)] as CFArray, locations:[0,0.72,1])
+
     func drawPet(in view: NSView) {
         guard let image = frameImage(for: model.frame) else { return }
         var fadeAlpha: CGFloat = 1
@@ -1790,6 +2026,7 @@ final class PetController: NSObject {
             draw(fadeImage, alpha: standalone ? 1 - fadeAlpha : 1, mirrored: standalone ? fadeFromRight : facingRight)
         }
         draw(image, alpha: fadeAlpha, mirrored: facingRight)
+        if model.activeClipName == "blanket_sleep" || poppedNoseBubble != nil { drawNoseBubble(alpha:fadeAlpha) }
         if panel?.isVisible == true {
             let acknowledge = onPetDraw
             onPetDraw = nil

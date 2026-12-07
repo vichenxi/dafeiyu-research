@@ -1,4 +1,5 @@
 import AppKit
+import OSLog
 
 let fm = FileManager.default
 let app = NSApplication.shared
@@ -9,11 +10,17 @@ do {
     let data = try Data(contentsOf: assetRoot.appendingPathComponent("pet-manifest.json"))
     guard let manifest = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw Journal.Failure() }
     let chatTest = CommandLine.arguments.contains("--chat-smoke-test")
-    let test = chatTest || CommandLine.arguments.contains("--smoke-test")
+    let behaviorTest = CommandLine.arguments.contains("--behavior-smoke-test")
+    let invitationTest = CommandLine.arguments.contains("--invitation-smoke-test")
+    let riceTest = CommandLine.arguments.contains("--rice-play-smoke-test")
+    let routinesTest = CommandLine.arguments.contains("--routines-smoke-test")
+    let test = riceTest || routinesTest || behaviorTest || invitationTest || chatTest || CommandLine.arguments.contains("--smoke-test")
     let folder = test ? fm.temporaryDirectory.appendingPathComponent("fish-smoke-" + UUID().uuidString)
                       : try fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
                               .appendingPathComponent("DafeiyuResearch")
-    let journal = try Journal(folder: folder)
+    // A fixed late evening makes the automatic diary schedule test independent of wall time.
+    let fixtureTime = Calendar.current.date(bySettingHour:23,minute:5,second:0,of:Date()) ?? Date()
+    let journal = try Journal(folder: folder, clock:chatTest ? { fixtureTime } : Date.init)
     let model = ClipPlayer(manifest: manifest)
     let pet = PetController(model: model, manifest: manifest, assetRoot: assetRoot.appendingPathComponent("pet"),
                             layoutURL: folder.appendingPathComponent("layout.json"), webuiURL: "",
@@ -23,14 +30,63 @@ do {
     let character = try String(contentsOf:resources.appendingPathComponent("character.txt"), encoding:.utf8)
     let configuration = URLSessionConfiguration.ephemeral
     if test { configuration.protocolClasses = [ChatFixture.self] }
+    var fixturePop = 0
+    var invitationTime = Date()
     let companion = Companion(pet:pet, journal:journal, persona:persona, character:character,
-                              chatStore:ChatSettingsStore(temporary:test), transport:configuration, scheduleStrolls:!test)
+                              chatStore:ChatSettingsStore(temporary:test), transport:configuration, scheduleStrolls:!test,
+                              meals:MealRoutine(defaults:test ? nil : .standard),
+                              invitations:PlayInvitation(defaults:test ? nil : .standard,now:behaviorTest ? invitationTime.addingTimeInterval(-7201) : invitationTime),
+                              invitationClock:invitationTest ? { invitationTime } : Date.init,
+                              bubbleOutcome:{
+                                  if routinesTest {
+                                      defer { fixturePop += 1 }
+                                      return .draw(roll:fixturePop == 0 ? 1 : 0,lineIndex:0)
+                                  }
+                                  return .draw()
+                              })
     app.delegate = companion
     companion.launch()
-    if !test && CommandLine.arguments.contains("--dashboard") { companion.showTimeline() }
-    if chatTest {
+    if !test && CommandLine.arguments.contains("--review-last-play") {
+        // The same one-shot action used by the Life page; the pet owns the credential and transport.
+        DispatchQueue.main.async {
+            let log = Logger(subsystem:"org.localresearch.dafeiyu",category:"PlayReview")
+            log.notice("Starting requested review")
+            companion.reviewLastPlay { result in
+                switch result {
+                case .success: log.notice("Saved model play review")
+                case .failure(let error): log.error("Play review stopped: \(error.localizedDescription, privacy: .public)")
+                }
+                companion.web.start { outcome in
+                    if case .success(let url) = outcome, let life = URL(string:"#life",relativeTo:url) {
+                        NSWorkspace.shared.open(life.absoluteURL)
+                    }
+                }
+            }
+        }
+    } else if !test && CommandLine.arguments.contains("--dashboard") { companion.showTimeline() }
+    if invitationTest {
         Task { @MainActor in
-            do { try await verifyChat(companion); app.terminate(nil) }
+            do { try verifyInvitations(companion) { invitationTime.addTimeInterval($0) }; app.terminate(nil) }
+            catch { print("Invitation verification failed:",error.localizedDescription); exit(1) }
+        }
+    } else if riceTest {
+        Task { @MainActor in
+            do { try await verifyRicePlay(companion); app.terminate(nil) }
+            catch { print("Rice play verification failed:",error.localizedDescription); exit(1) }
+        }
+    } else if routinesTest {
+        Task { @MainActor in
+            do { try await verifyRoutines(companion); app.terminate(nil) }
+            catch { print("Routine verification failed:",error.localizedDescription); exit(1) }
+        }
+    } else if behaviorTest {
+        Task { @MainActor in
+            do { try verifyBehaviors(companion); app.terminate(nil) }
+            catch { print("Behavior verification failed:",error.localizedDescription); exit(1) }
+        }
+    } else if chatTest {
+        Task { @MainActor in
+            do { try await verifyChat(companion); try await verifyLifeIntegration(companion); app.terminate(nil) }
             catch { print("Chat verification failed:", error.localizedDescription); exit(1) }
         }
     } else if test {

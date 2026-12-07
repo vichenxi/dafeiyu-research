@@ -2,20 +2,42 @@
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>大肥鱼 · 观察手记</title><link rel="stylesheet" href="style.css"><script defer src="app.js"></script></head>
 <body><aside>
 <div class="brand"><span class="seal">鲸</span><div>大肥鱼<small>观察手记</small></div></div>
-<nav aria-label="后台导航"><button data-page="home" aria-current="page"><i>◷</i>状态总览</button><button data-page="events"><i>≡</i>交互时间线</button><button data-page="affect"><i>❋</i>情绪与人格</button><button data-page="settings"><i>⚙</i>对话接口</button></nav>
-<div class="railfoot"><span class="dot"></span> 本机研究后台<small>大肥鱼 · v0.4</small></div></aside>
+<nav aria-label="后台导航"><button data-page="home" aria-current="page"><i>◷</i>状态总览</button><button data-page="events"><i>≡</i>交互时间线</button><button data-page="affect"><i>❋</i>情绪与人格</button><button data-page="life"><i>☷</i>生活手记</button><button data-page="settings"><i>⚙</i>对话接口</button></nav>
+<div class="railfoot"><span class="dot"></span> 本机研究后台</div></aside>
 <main><header><div><div id="date"></div><h1 id="heading">状态总览</h1></div><span id="connection" role="status">正在连接</span></header>
 <section id="home">
 <div class="topgrid"><article class="portrait"><div><p class="caption">桌面角色</p><h2>大肥鱼</h2><p id="pose">读取中</p></div><img src="fish.webp" alt="大肥鱼的默认立绘"></article>
-<article class="card"><h2>此刻的心境</h2><p id="mood" class="mood">—</p><div class="pad"></div></article></div>
-<div class="stats"><div title="触摸、拖动、投喂与打盹指令的合计">参与者动作<strong id="human">—</strong></div><div>漫游出发<strong id="trips">—</strong></div><div>日志事件<strong id="total">—</strong></div></div>
-<article class="card"><div class="bar"><h2>最近事件</h2><button class="link" data-to="events">查看时间线 →</button></div><div id="recent"></div></article>
+<article class="card"><h2>此刻的心情</h2><div class="valence-gauge"></div><p id="mood" class="mood-context"></p><div id="homeThought" hidden><h3>最近记录的想法</h3><p></p><small></small></div><div id="homePad" class="pad"></div></article></div>
+<div class="stats"><div title="触摸、拖动、投喂、打盹、戳鼻泡、开始陪玩和拖动饭碗的合计">参与者动作<strong id="human">—</strong></div><div>漫游出发<strong id="trips">—</strong></div><div>今日生活片段<strong id="total">—</strong></div></div>
+<article class="card"><div class="bar"><h2>今天的生活片段</h2><button class="link" id="homeTimeline">查看时间线 →</button></div><div id="recent"></div></article>
 </section>
-<section id="events" hidden><div class="bar tools"><input id="query" type="search" placeholder="搜索动作、日期、会话或事件 ID" aria-label="搜索全部记录"><a href="events.csv" download>导出 CSV</a><a href="events.json" download>导出 JSON</a></div>
-<article class="card"><div class="bar"><h2>事件记录</h2><small id="nrows"></small></div><div id="rows"></div></article></section>
-<section id="affect" hidden><div class="topgrid"><article class="card"><p class="caption">ALMA · PAD</p><h2 id="mood2">心境</h2><div class="pad"></div></article>
-<article class="card"><h2>短期情绪</h2><div id="emotionlist"></div></article></div>
-<article class="card profile"><h2>基线人格</h2><p id="bio"></p><p id="version" class="caption"></p><p class="note">这些数值表示大肥鱼的模拟状态。角色根据桌面事件更新短期情绪，心境会随时间逐步回到基线。</p></article></section>
+<section id="events" hidden>
+<div class="moment-tools">
+<label>记录日期<select id="momentDay"><option value="">今天</option></select></label>
+<label class="moment-search">查找片段<input id="query" type="search" placeholder="搜索行为、心情或想法"></label>
+<label class="thought-filter"><input id="withThought" type="checkbox">只看有想法的片段</label>
+</div>
+<article class="card"><div class="bar"><h2>生活时间线</h2><small id="nrows"></small></div><div id="refNotice" hidden><span></span> <button id="clearRef" class="link">查看当天全部</button></div><div id="rows"></div><button id="moreMoments" class="tick-button" hidden>查看更多片段</button></article>
+<details class="raw-exports" id="rawExports"><summary>下载原始记录</summary>
+<div><span>所选日期</span><a id="dayCSV" download>CSV</a><a id="dayJSON" download>JSON</a></div>
+<div><span>全部日期</span><a href="events.csv" download>CSV</a><a href="events.json" download>JSON</a></div>
+</details></section>
+<section id="affect" hidden><div class="topgrid"><article class="card"><h2>总体心情</h2><div class="valence-gauge"></div><p id="mood2" class="mood-context"></p><div class="pad"></div></article>
+<article class="card"><h2>短期情绪</h2><p class="note">每种情绪的强度从 0 到 1。</p><div id="emotionlist"></div></article></div>
+<article class="card profile"><h2>情绪与动作</h2><p id="expressionMap"></p><p id="moodMap"></p><h2>基线人格</h2><p id="bio"></p><p id="version" class="caption"></p><p class="note">这些数值表示大肥鱼的模拟状态。角色根据桌面事件更新短期情绪，心境会随时间逐步回到基线。</p></article></section>
+<section id="life" hidden>
+<article class="card"><div class="bar"><h2>最近的生活决定</h2><button id="runLife" class="tick-button" disabled>现在过一个节拍</button></div>
+<p id="lifeState"></p><div id="currentDecision"></div><p id="lifeClock" class="note"></p>
+<p id="lifeFeedback" role="status"></p></article>
+<article class="card"><div class="bar"><h2>今天的行为日志</h2><button id="allBehaviors" class="link">查看完整时间线 →</button></div><div id="behaviors"></div></article>
+<article class="card"><h2>大肥鱼的日记</h2><p class="note">开启后，鱼会在研究时区 23:00 后用自己的口吻写日记。恢复运行时可补写有记录的日子。写作只向已授权的模型发送角色设定和当天的动作摘要。</p>
+<div class="actions"><button id="enableDiary">启用模型写作</button><button id="writeDiary">写今天的日记</button><button id="disableDiary">停止写作</button></div><p id="diaryFeedback" role="status"></p><div id="diaryEntries"></div></article>
+<article class="card life-controls"><h2>生活节拍设置</h2><div class="tick-consent"><h3>用模型决定下一步</h3><p id="lifeDisclosure" class="note">开启后，每次请求会向所选模型发送大肥鱼的名字和人格设定、模拟情绪与心境（含 PAD 数值）、当前小时、当前动画和陪玩状态、上一次生活决定，以及近期各类互动的次数。对话原文和鼠标坐标不在发送范围内。此授权仅用于当前服务的生活节拍。</p>
+<div class="actions"><button id="enableLife" aria-describedby="lifeDisclosure" disabled>启用模型生活节拍</button><button id="disableLife" disabled>切回本地节拍</button><button class="link" data-to="settings">查看接口设置</button></div>
+<p id="lifeNote" class="note"></p></div>
+<div class="tick-consent"><h3>陪玩回看</h3><p id="playReviewDisclosure" class="note">点击后，大肥鱼会向后台配置的 DeepSeek 发送一次请求。模型会收到角色设定、这一局各类互动的次数，以及陪玩结束时的模拟情绪、心境、时段和动作状态。自动生活节拍使用上方的独立开关。</p>
+<div class="actions"><button id="reviewPlay" aria-describedby="playReviewDisclosure" disabled>回看上一局饭碗</button></div></div>
+</article></section>
 <section id="settings" hidden><form id="providerForm" class="card config">
 <h2>连接 DeepSeek</h2><p class="note" id="keyState">正在读取配置…</p>
 <fieldset id="providerFields" disabled>

@@ -16,16 +16,17 @@ bundle = Path(sys.argv[1])
 info = plistlib.loads(Path('native/macos/Info.plist').read_bytes())
 info.update(CFBundleIdentifier='org.localresearch.dafeiyu', CFBundleName='大肥鱼',
             CFBundleDisplayName='大肥鱼', CFBundleExecutable='DafeiyuResearch',
-            CFBundleVersion='5', CFBundleShortVersionString='0.4', LSMinimumSystemVersion='15.0')
+            CFBundleVersion='12', CFBundleShortVersionString='0.9', LSMinimumSystemVersion='15.0')
 (bundle/'Info.plist').write_bytes(plistlib.dumps(info))
 shutil.copy('research/character.txt', bundle/'Resources')
 shutil.copy('research/persona.json', bundle/'Resources')
+shutil.copy('research/legacy/persona-2.6.json', bundle/'Resources')
 shutil.copytree('research/web', bundle/'Resources/web', dirs_exist_ok=True)
 dest = bundle/'Resources/assets'
 dest.mkdir(exist_ok=True)
 manifest = json.loads(Path('assets/pet-manifest.json').read_bytes())
 original = manifest['clips']
-used = 'idle head_pat tail poke dragging dragging_release nap eat_token'.split()
+used = 'idle head_pat tail poke dragging dragging_release nap eat_token click_happy look_around startled idle_stretch hum dependency angry sleepy yawn welcome blanket_sleep meal_rice'.split()
 clips = {name: original[name] for name in used}
 # Zero-based source frame indices. Turn once, repeat only a matched side-on
 # gait, then turn back at the destination. Both gaits use the same gentle turn.

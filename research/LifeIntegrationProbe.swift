@@ -1,0 +1,167 @@
+import Foundation
+
+private struct ProbeLifeStatus: Decodable {
+    let lifeRemoteEnabled: Bool
+    let lifeBusy: Bool
+    let lifeDecision: [String:String]
+}
+
+/// Runs after verifyChat, against its temporary journal, in-memory credentials and URLProtocol fixture.
+@MainActor
+func verifyLifeIntegration(_ companion: Companion) async throws {
+    typealias Row = [String:String]
+    func check(_ value: Bool, _ reason: String) throws {
+        if !value { throw ChatIssue("life_probe",reason) }
+    }
+    let journal = companion.journal
+    try check(CommandLine.arguments.contains("--chat-smoke-test") && journal.folder.lastPathComponent.hasPrefix("fish-smoke-"),
+              "Life integration must run in the isolated chat fixture")
+    try check(journal.mode == .paused && !(try companion.chat.config()).ready, "Unexpected initial fixture state")
+    let url: URL = try await withCheckedThrowingContinuation { continuation in
+        companion.web.start { continuation.resume(with:$0) }
+    }
+    guard url.host == "127.0.0.1", let port = url.port else { throw Journal.Failure() }
+    let session = URLSession(configuration:.ephemeral)
+    defer {
+        session.invalidateAndCancel()
+        _ = try? companion.lifeAction("disable")
+        try? companion.chat.disconnect()
+        if journal.mode == .active { companion.pause() }
+    }
+    @discardableResult
+    func request(_ route: String, post: [String:Any]? = nil) async throws -> Data {
+        var request = URLRequest(url:url.appendingPathComponent(route))
+        if let post {
+            request.httpMethod = "POST"
+            request.setValue("http://127.0.0.1:\(port)", forHTTPHeaderField:"Origin")
+            request.setValue("settings", forHTTPHeaderField:"X-Fish-Console")
+            request.setValue("application/json", forHTTPHeaderField:"Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject:post)
+        }
+        let (data,response) = try await session.data(for:request)
+        try check((response as? HTTPURLResponse)?.statusCode == 200,
+                  route + " failed: " + String(decoding:data,as:UTF8.self))
+        return data
+    }
+    func status() async throws -> ProbeLifeStatus {
+        try JSONDecoder().decode(ProbeLifeStatus.self,from:await request("api/status"))
+    }
+    func configure(_ model: String) async throws {
+        try await request("api/settings",post:["base":"https://provider.invalid/v1","model":model,
+                                              "key":"synthetic-key","metadata":false,"enabled":true,"instruction":""])
+    }
+    func records() throws -> [Row] { try journal.rows(only:[.lifeTick]) }
+    func fields(_ row: Row) throws -> Row {
+        try JSONDecoder().decode(Row.self,from:Data((row["event_payload"] ?? "").utf8))
+    }
+    func wait(_ reason: String, until condition: () throws -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(5)
+        repeat {
+            if try condition() { return }
+            try await Task.sleep(nanoseconds:10_000_000)
+        } while Date() < deadline
+        throw ChatIssue("life_probe_timeout",reason)
+    }
+    func nextRow(after count: Int, source: String) async throws -> Row {
+        try await wait("No new \(source) lifeTick") { try records().count > count }
+        let added = try records().dropFirst(count)
+        guard added.count == 1, let row = added.first, try fields(row)["source"] == source else {
+            throw ChatIssue("life_probe","Expected exactly one new \(source) decision")
+        }
+        return row
+    }
+    func prompt() throws -> [String:Any] {
+        guard let input = ChatFixture.lifeTurns.last?.last?["content"],
+              let parsed = try JSONSerialization.jsonObject(with:Data(input.utf8)) as? [String:Any] else {
+            throw ChatIssue("life_probe","Missing structured model context")
+        }
+        return parsed
+    }
+    companion.pause() // Resume the synthetic study after verifyChat.
+    try await configure("deepseek-flash")
+    try check(try await !status().lifeRemoteEnabled,"Configuring chat unexpectedly enabled model ticks")
+    let requestsBeforeLocal = ChatFixture.lifeTurns.count
+    let beforeLocal = try records().count
+    companion.heartbeat(forceLife:true)
+    _ = try await nextRow(after:beforeLocal,source:"local")
+    try check(ChatFixture.lifeTurns.count == requestsBeforeLocal, "Local tick contacted the fixture")
+
+    try await request("api/life/enable",post:[:])
+    let beforeModel = try records().count
+    companion.feed()
+    try await request("api/life/tick",post:[:])
+    let row = try await nextRow(after:beforeModel,source:"model")
+    let decision = try fields(row)
+    let required = ["activity","thought","action","emotion","strength","clip","source","influences","presentation","prior_strength","active_strength"]
+    try check(required.allSatisfy { !(decision[$0] ?? "").isEmpty } && decision["clip"] == "hum"
+              && decision["emotion"] == "satisfaction" && Double(decision["strength"] ?? "") == 0.42,
+              "Missing or incorrect fields in persisted model lifeTick")
+    guard let prior = Double(decision["prior_strength"] ?? ""), let active = Double(decision["active_strength"] ?? ""),
+          (0...1).contains(prior), (prior...1).contains(active),
+          decision["influences"]?.contains("喂点心") == true else {
+        throw ChatIssue("life_probe","Missing feed influence or ALMA intensity change in the decision")
+    }
+    let live = try await status()
+    try check(!live.lifeBusy && live.lifeRemoteEnabled && live.lifeDecision["thought"] == decision["thought"],
+              "Latest model result missing from status")
+    let firstPrompt = try prompt()
+    try check((firstPrompt["interactions"] as? [String:Int])?["feed"] == 1
+              && ((firstPrompt["emotions"] as? [String:Double])?["satisfaction"] ?? 0) > 0,
+              "Feed appraisal missing from interaction counts or emotional context")
+    for endpoint in ["api/events","api/behavior"] {
+        let rows = try JSONDecoder().decode([Row].self,from:await request(endpoint))
+        guard let match = rows.first(where:{ $0["event_id"] == row["event_id"] }) else {
+            throw ChatIssue("life_probe","Missing model lifeTick in " + endpoint)
+        }
+        let details = try fields(match)
+        try check(required.allSatisfy { !(details[$0] ?? "").isEmpty }
+                  && details["thought"] == decision["thought"] && details["source"] == "model",
+                  "Missing lifeTick detail in " + endpoint)
+    }
+    let beforeSecond = try records().count
+    companion.heartbeat(forceLife:true)
+    _ = try await nextRow(after:beforeSecond,source:"model")
+    let previous = try prompt()["previous"] as? [String:Any]
+    try check(previous?["state"] as? String == decision["activity"]
+              && previous?["thought"] as? String == decision["thought"], "Prior decision missing from subsequent tick")
+
+    // Run the game while a real asynchronous provider decision is delivered.
+    companion.toggleRiceGame()
+    guard let bowl = companion.pet.riceBowl else { throw ChatIssue("game_probe","饭碗未出现") }
+    bowl.onMove?(true)
+    try check(companion.pet.model.activeClipName == "stroll_run","饭碗没有触发追逐")
+    let beforeChase = try records().count
+    companion.heartbeat(forceLife:true)
+    let duringChase = try fields(await nextRow(after:beforeChase,source:"model"))
+    let playingPrompt = try prompt()
+    try check(playingPrompt["playing"] as? Bool == true && playingPrompt["currentClip"] as? String == "stroll_run"
+              && duringChase["presentation"]?.contains("陪玩") == true && companion.pet.model.activeClipName == "stroll_run",
+              "模型生活节拍打断了饭碗追逐")
+    companion.toggleRiceGame()
+
+    // Wait for the provider to receive the request before exercising each cancellation boundary.
+    for action in ["disable","pause"] {
+        let before = try records().count
+        let turns = ChatFixture.lifeTurns.count
+        companion.heartbeat(forceLife:true)
+        try await wait("Pending request never reached fixture") { ChatFixture.lifeTurns.count > turns }
+        if action == "disable" { try await request("api/life/disable",post:[:]) }
+        else { companion.pause() }
+        try await Task.sleep(nanoseconds:350_000_000)
+        let after = try await status()
+        try check(try records().count == before && !after.lifeBusy, "Late life decision after " + action)
+        if action == "disable" {
+            try check(!after.lifeRemoteEnabled,"Revocation missing from status")
+            try await request("api/life/enable",post:[:])
+        } else { companion.pause() }
+    }
+    try await configure("fixture-life-malformed")
+    try await request("api/life/enable",post:[:])
+    let beforeFallback = try records().count
+    companion.heartbeat(forceLife:true)
+    let fallback = try fields(await nextRow(after:beforeFallback,source:"fallback"))
+    try check(required.allSatisfy { !(fallback[$0] ?? "").isEmpty },"Incomplete local fallback")
+    try await request("api/life/disable",post:[:])
+    try await request("api/settings/remove",post:[:])
+    print("PASS: life API consent, manual model tick, database/timeline/behavior correlation, ALMA feed appraisal, continuity, pause/revocation and fallback")
+}

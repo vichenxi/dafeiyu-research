@@ -2,7 +2,7 @@
 
 一只住在 macOS 桌面上的蓝色鲸鱼娘，也是为两周人机关系观察制作的研究原型。你可以让她自己散步、摸摸头、喂一口点心，或者坐下来聊几句。角色的性格写在独立的人格卡中，桌面动作和聊天共用 ALMA 模拟心境。
 
-[下载 0.4 · Apple 芯片 Mac](https://github.com/vichenxi/dafeiyu-research/releases/download/v0.4/Dafeiyu-0.4-macOS-arm64.zip) · [发行说明](https://github.com/vichenxi/dafeiyu-research/releases/tag/v0.4)
+[下载 0.9 · Apple 芯片 Mac](https://github.com/vichenxi/dafeiyu-research/releases/download/v0.9/Dafeiyu-0.9-macOS-arm64.zip) · [发行说明](https://github.com/vichenxi/dafeiyu-research/releases/tag/v0.9)
 
 ![大肥鱼的桌面慢走与小跑](docs/desktop-gait.gif)
 
@@ -13,6 +13,16 @@
 - **桌面陪伴**　大肥鱼在当前显示器的可用区域活动，转身、迈步、停下，走完两段后回到起点。可以随时暂停漫游。
 - **对话**　右键大肥鱼，选择「和大肥鱼聊天」。在「接口设置」填写自己的 DeepSeek API 密钥并授权联网。服务会收到本条消息、最多六轮近期问答、角色设定和模拟状态。本机密钥存入 macOS 钥匙串，关闭对话窗口即清空本次聊天上下文。
 - **研究记录**　试记默认关闭。开启后可在本机网页后台查看动作和事件之间的因果关系，并导出 CSV 或 JSON。对话元数据有独立开关，导出中不含聊天原文。参与者可以暂停或删除记录。两周指研究设计的观察时长，目前的验证使用模拟数据。
+
+## 0.9 版
+
+右键选择「陪大肥鱼玩」，把出现的饭碗拖远，她就会沿着饭碗的方向跑。途中可以改方向，追到后也可以接着玩。每追到一次会增加「开心」情绪。右键饭碗可以结束游戏。
+
+在网页后台的「生活手记」启用模型生活节拍后，大肥鱼会借助已配置的对话接口，结合上一刻的生活、当前情绪和近期互动，自主决定接下来做什么。点击「现在过一个节拍」可立即体验。开启本地试记后，交互时间线和行为日志都能看到她的生活状态、心里话、具体动作、情绪和桌面呈现情况。
+
+菜单栏「鲸 → 打开网页后台 → 生活手记」可查看心跳、生活节拍、实际行为，并单独启用模型日记。「情绪与人格」列出 13 种短期情绪和 8 种心境使用的动作。大肥鱼有时会走近鼠标邀玩，连续摸头会生气，亮屏或系统唤醒会打招呼。夜间或午后会揉眼、打哈欠，并有机会盖上被子。早餐、午餐和晚餐时，她会拿出电饭煲吃饭。盖着被子睡觉时可以戳鼻泡，听隐藏梦话或叫醒她。
+
+总体心情在 −1 到 +1 之间变化，0 表示中性。生活片段可以看到这一次互动让她的心情升了还是降了。邀玩间隔为 90–120 分钟，睡眠或忙碌时顺延。被问「陪我玩嘛」后，可右键选「陪大肥鱼玩」或「这次不陪玩」。平时拖动会放大她最近的心情变化。
 
 ## 从源码构建
 
@@ -33,6 +43,6 @@ build/大肥鱼.app/Contents/MacOS/DafeiyuResearch --chat-smoke-test
 
 ## 项目来源与署名
 
-基于 [seawhilt/dafeiyu 的 macOS 实现](https://github.com/seawhilt/dafeiyu/tree/c38122adce7699e21912f4d77cde30b5d908b246) 改造。本仓库保留 0.4 研究版所用的原生源码、素材清单、动画帧和研究模块。移动方式参考[看山有伴](https://github.com/luochunyi0906/social-ai-pet)，对话与人格的分层参考 [YukiBot](https://github.com/vichenxi/Yuki_Bot)。
+基于 [seawhilt/dafeiyu 的 macOS 实现](https://github.com/seawhilt/dafeiyu/tree/c38122adce7699e21912f4d77cde30b5d908b246) 改造。本仓库包含当前研究版的原生源码、素材清单、动画帧和研究模块。移动方式参考[看山有伴](https://github.com/luochunyi0906/social-ai-pet)，对话与人格的分层参考 [YukiBot](https://github.com/vichenxi/Yuki_Bot)。
 
 代码采用 [MIT 许可](LICENSE)。角色「溟月」由上善无形创作，角色美术限署名、非商业使用。动画素材来源及完整说明见[素材许可](ASSET_LICENSE.md)和[动画项目声明](assets/dsh-pet-LICENSE.txt)。

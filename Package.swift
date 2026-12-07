@@ -15,11 +15,12 @@ let package = Package(
             path: "native/macos/Sources",
             exclude: [
                 "Permissions.swift",
+                "RiceBowl.swift",
                 "PetController.swift",
                 "PetView.swift",
                 "main.swift",
             ],
-            sources: ["ClipPlayer.swift", "LayoutStore.swift", "PetGeometry.swift", "PetMotion.swift", "TaskCard.swift"]
+            sources: ["ClipPlayer.swift", "LayoutStore.swift", "PetGeometry.swift", "PetMotion.swift", "SleepNoseBubble.swift", "TaskCard.swift"]
         ),
         .testTarget(
             name: "BigFishCoreTests",

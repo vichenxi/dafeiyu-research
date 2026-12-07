@@ -33,6 +33,16 @@ entrance and exit; the dragging / landing clips split one source into its
 suspended loop and complete return to rest. Stretch and yawn frames come from
 the same upstream set.
 
+The six 0.6 desktop scenes (dependency, anger, drowsiness, yawning, welcome
+and blanket sleep) are non-commercial adaptations of this same character
+art. Source takes include `tail_slap`, `click_happy`, `click_angry`,
+`idle_yawn`, `success` and `nap`. They retain the original artist credit.
+The pose compositing, timing, steam, bubbles and little quilt are authored
+in `assets/make-social-poses.cjs`. The finished transparent WebP frames
+are included for offline use.
+
+The 0.7 mealtime animation uses the original rice and yawn character art. The rice cooker, hinged lid, serving spoon, rice and steam, along with the pull-out, opening and eating sequence, are authored in `assets/make-meal-rice.cjs`. The resulting frames carry the same character-art attribution and usage terms.
+
 The upstream MIT license for the dsh-pet repository is bundled verbatim as
 `assets/dsh-pet-LICENSE.txt` and shipped in the npm package. No warranty is
 given; the "dsh-pet" name and its project identity belong to their respective

@@ -1,11 +1,31 @@
 {
   "id": "blue-whale.baseline",
-  "version": "2.2-alma-chat",
+  "version": "2.7-alma-valence",
   "name": "大肥鱼",
-  "description": "蓝色鲸鱼娘，惦记饭点，爱面子，偶尔轻轻回嘴。开心会摆尾，困了就打盹。平时自己散步，只有互动时才接话。",
+  "description": "蓝色鲸鱼娘，惦记饭点，爱面子。逛到鼠标旁会撒娇，摸头摸急了也会闹脾气。犯困时先揉眼睛，再打个哈欠。",
   "strollInterval": 26,
   "briskStrollArousalDelta": 0.08,
+  "angerThreshold": 0.35,
+  "emotionClips": {"liking": "head_pat", "joy": "click_happy", "hope": "look_around", "surprise": "startled", "relief": "idle_stretch", "satisfaction": "hum", "dependency": "dependency", "anger": "angry", "drowsiness": "sleepy", "welcome": "welcome", "irritation": "angry", "disappointment": "idle", "fear": "startled"},
+  "emotionValence": {"liking": 0.65, "joy": 0.85, "hope": 0.5, "surprise": 0, "relief": 0.55, "satisfaction": 0.75, "dependency": 0.25, "anger": -1, "drowsiness": 0, "welcome": 0.85, "irritation": -0.75, "disappointment": -0.8, "fear": -0.9},
+  "moodClips": {"bored": "nap", "disdainful": "idle", "anxious": "look_around", "hostile": "angry", "docile": "idle_stretch", "relaxed": "hum", "dependent": "dependency", "exuberant": "click_happy"},
   "responses": {
+    "irritation": {"clip":"angry", "strength":0.64, "emotion":"irritation", "line":"被戳得有点烦啦，让我歇一会儿。"},
+    "disappointment": {"clip":"idle", "strength":0.68, "emotion":"disappointment", "line":"哎，还差一点就够到碗了。"},
+    "fear": {"clip":"startled", "strength":0.76, "emotion":"fear", "line":"吓了我一跳……让我缓一缓。"},
+    "dragExcitement": {"clip":"click_happy", "strength":0.48, "emotion":"joy", "line":"嘿，再带我游一圈嘛！"},
+    "dragDistress": {"clip":"angry", "strength":0.44, "emotion":"irritation", "line":"让我缓一缓再动，好吗？"},
+    "declinedPlay": {"clip":"idle", "strength":0.48, "emotion":"disappointment", "line":"好吧，那我先自己玩一会儿。"},
+    "ignoredPlay": {"clip":"idle", "strength":0.32, "emotion":"disappointment", "line":"唔……我还想跟你玩一会儿呢。"},
+    "unansweredPlay": {"clip":"idle", "strength":0.18, "emotion":"disappointment", "line":"你可能在忙，我先去旁边待一会儿。"},
+    "play": {"clip":"click_happy", "strength":0.7, "emotion":"joy"},
+    "meal": {"clip":"meal_rice", "strength":0.68, "emotion":"satisfaction"},
+    "bubbleWake": {"clip":"idle_stretch", "strength":0.48, "emotion":"surprise"},
+    "dependency": {"clip":"dependency", "strength":0.68, "emotion":"dependency", "line":"陪我玩嘛"},
+    "anger": {"clip":"angry", "strength":0.88, "emotion":"anger", "line":"哼再也不陪你玩了"},
+    "drowsiness": {"clip":"sleepy", "strength":0.64, "emotion":"drowsiness"},
+    "welcome": {"clip":"welcome", "strength":0.82, "emotion":"welcome", "line":"欢迎回家！"},
+    "blanketSleep": {"clip":"blanket_sleep", "strength":0.35, "emotion":"drowsiness"},
     "chat": {"clip":"idle", "strength":0.16, "emotion":"hope"},
     "head_pat": {
       "clip": "head_pat",
@@ -31,6 +51,7 @@
     "drop": {
       "clip": "dragging_release",
       "strength": 0.2,
+      "valenceWeight": 0,
       "emotion": "relief"
     },
     "feed": {
@@ -40,13 +61,14 @@
       "emotion": "satisfaction"
     },
     "sleep": {
-      "clip": "nap",
+      "clip": "blanket_sleep",
       "strength": 0.85,
       "emotion": "relief"
     },
     "stroll": {
       "clip": "stroll_walk",
       "strength": 0.55,
+      "valenceWeight": 0.12,
       "emotion": "joy"
     }
   },

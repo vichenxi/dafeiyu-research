@@ -33,7 +33,7 @@ final class PetView: NSView {
     override func mouseDown(with event: NSEvent) {
         guard let window = window else { return }
         controller?.catchFling()
-        controller?.beginPress()
+        controller?.beginPress(at: convert(event.locationInWindow, from: nil))
         dragAllowed = controller?.canDrag(shiftHeld: event.modifierFlags.contains(.shift)) ?? true
         windowOrigin = window.frame.origin
         let mouse = NSEvent.mouseLocation

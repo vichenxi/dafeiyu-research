@@ -13,12 +13,13 @@ final class FishChat: ObservableObject {
         let text: String
         var event: String?
     }
-    static let promptVersion = "fish-reply-1"
+    static let promptVersion = "fish-reply-3"
     let store: ChatSettingsStore
     private let session: URLSession
     private var settings: ChatSettings?
     let character: String
-    var context: () -> (Persona,String)
+    var context: () -> (Persona,String,String?)
+    var invitationReply: (String) -> String? = { _ in nil }
     var record: (Journal.Kind, String?, [String:String]) -> String? = { _,_,_ in nil }
     @Published private(set) var lines: [Line] = []
     @Published private(set) var waiting = false
@@ -35,7 +36,7 @@ final class FishChat: ObservableObject {
     private var recent: [[String:String]] = []
 
     init(store: ChatSettingsStore, character: String, configuration: URLSessionConfiguration = .ephemeral,
-         context: @escaping () -> (Persona,String)) {
+         context: @escaping () -> (Persona,String,String?)) {
         self.store = store
         self.character = character
         self.context = context
@@ -139,14 +140,26 @@ final class FishChat: ObservableObject {
         let text = draft.trimmingCharacters(in:.whitespacesAndNewlines)
         guard !waiting, !text.isEmpty else { return }
         guard text.count <= 2000 else { notice = "每条消息最多 2000 个字符。"; return }
+        if let reply = invitationReply(text) {
+            lines.append(Line(role:"user",text:text,event:nil))
+            lines.append(Line(role:"assistant",text:reply,event:nil))
+            draft = ""
+            notice = ""
+            return
+        }
         do {
             let c = try config()
             var req = try request(c,path:"chat/completions")
             req.httpMethod = "POST"
             req.setValue("application/json",forHTTPHeaderField:"Content-Type")
-            let (fish,clip) = context()
+            let (fish,clip,activity) = context()
+            let moodScore = String(format:"%+.2f",locale:Locale(identifier:"en_US_POSIX"),fish.valence)
+            let feeling = fish.expression.key
             let system = [character, fish.card.description,
                           "这只鱼当前的模拟心境是 " + fish.mood + "，桌宠动作是 " + clip + "。",
+                          fish.tracksValence ? "大肥鱼此刻的整体心情是 " + moodScore + "（-1 到 +1，负值不愉快，0 中性，正值愉快）。结合这个心情自然回应。" : "",
+                          fish.emotions[feeling] != nil ? "此刻最明显的短期感受是 " + feeling + "。" : "",
+                          activity.map { "我这一段时间的模拟生活状态是「" + $0 + "」。" } ?? "",
                           c.instruction.isEmpty ? "" : "补充说话偏好：" + c.instruction].filter { !$0.isEmpty }.joined(separator:"\n")
             let user = ["role":"user","content":text]
             var body: [String:Any] = ["model":c.model,"messages":[["role":"system","content":system]] + recent + [user],"stream":false,"max_tokens":800]
@@ -155,6 +168,8 @@ final class FishChat: ObservableObject {
             var meta = ["model":c.model,"prompt_version":Self.promptVersion,"persona_version":fish.card.version,
                         "persona_sha256":fish.revision,"mood":fish.mood,"clip":clip]
             meta["emotion"] = fish.appraisal["emotion"]
+            meta["valence_before"] = fish.appraisal["valence_before"]
+            meta["valence_after"] = fish.appraisal["valence_after"]
             meta["appraisal_rule"] = fish.appraisal["rule"]
             meta["context_turns"] = String(recent.count / 2)
             let parent = c.metadata ? record(.chatSent,nil,meta) : nil
@@ -197,5 +212,56 @@ final class FishChat: ObservableObject {
               lines.contains(where:{ $0.id == line.id }) else { return }
         shown.insert(line.id)
         _ = record(.chatDisplayed,event,[:])
+    }
+}
+
+extension FishChat {
+    func decideLife(_ context: LifeTickContext, using config: ChatSettings,
+                    done: @escaping (Result<LifeDecision,Error>) -> Void) throws -> URLSessionDataTask {
+        var req = try request(config, path: "chat/completions")
+        req.httpMethod = "POST"
+        req.timeoutInterval = 25
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var body: [String:Any] = ["model":config.model, "messages":try context.messages(),
+                                  "response_format":["type":"json_object"], "max_tokens":600, "stream":false]
+        if req.url?.host == "api.deepseek.com" { body["thinking"] = ["type":"disabled"] }
+        req.httpBody = try JSONSerialization.data(withJSONObject:body)
+        let task = session.dataTask(with:req) { data, response, error in
+            let result = Result { () throws -> LifeDecision in
+                if (error as? URLError)?.code == .cancelled {
+                    throw ChatIssue("cancelled", "生活心跳请求已取消。")
+                }
+                return try LifeDecision.parse(Self.checked(data, response, error))
+            }
+            DispatchQueue.main.async { done(result) }
+        }
+        task.resume()
+        return task
+    }
+
+    func writeDiary(_ draft: Journal.DiaryDraft, using c: ChatSettings, done: @escaping (Result<[String],Error>) -> Void) throws -> URLSessionDataTask {
+        var req = try request(c,path:"chat/completions")
+        req.httpMethod = "POST"
+        req.setValue("application/json",forHTTPHeaderField:"Content-Type")
+        let instruction = character + "\n你在写自己的日记。每条事实依次写一句第一人称中文手记，保留原意，可以写自己的感受。不要编造新的事件、细节、次数或对方的心理。只返回 JSON 对象，lines 是与事实按顺序逐条对应的字符串数组。"
+        let messages = [["role":"system","content":instruction],["role":"user","content":draft.facts.map(\.text).joined(separator:"\n")]]
+        var body: [String:Any] = ["model":c.model,"messages":messages,"response_format":["type":"json_object"],"max_tokens":1000,"stream":false]
+        if req.url?.host == "api.deepseek.com" { body["thinking"] = ["type":"disabled"] }
+        req.httpBody = try JSONSerialization.data(withJSONObject:body)
+        let job = session.dataTask(with:req) { data,response,error in
+            let result = Result { () throws -> [String] in
+                let json = try Self.checked(data,response,error)
+                guard let first = (json["choices"] as? [[String:Any]])?.first,
+                      let content = (first["message"] as? [String:Any])?["content"] as? String,
+                      let decoded = try? JSONDecoder().decode([String:[String]].self,from:Data(content.utf8)),
+                      let lines = decoded["lines"], lines.count == draft.facts.count,
+                      lines.allSatisfy({ !$0.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && $0.count <= 300 })
+                else { throw ChatIssue("diary_format","日记格式不完整，稍后可以重试。") }
+                return lines
+            }
+            DispatchQueue.main.async { done(result) }
+        }
+        job.resume()
+        return job
     }
 }

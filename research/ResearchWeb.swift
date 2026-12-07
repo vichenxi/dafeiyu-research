@@ -4,14 +4,23 @@ import Network
 /// Capability-scoped localhost console. Launch URLs expire when the pet exits.
 final class ResearchWeb {
     private let chat: FishChat
+    private let journal: Journal
+    private let diaryAction: (String) throws -> String
+    private let lifeAction: (String) throws -> String
+    private let settingsChanged: () -> Void
     private let folder: URL
     private let snapshot: () -> [String:Any]
     private let token = UUID().uuidString
     private let reads = DispatchQueue(label: "dafeiyu.web.reads", qos: .utility)
+    private let archive = MomentArchive()
     private var listener: NWListener?
     private var pending: [(Result<URL,Error>) -> Void] = []
     private(set) var url: URL?
-    init(journal: Journal, chat: FishChat, snapshot: @escaping () -> [String:Any]) {
+    init(journal: Journal, chat: FishChat, diaryAction: @escaping (String) throws -> String, lifeAction: @escaping (String) throws -> String, settingsChanged: @escaping () -> Void, snapshot: @escaping () -> [String:Any]) {
+        self.journal = journal
+        self.diaryAction = diaryAction
+        self.lifeAction = lifeAction
+        self.settingsChanged = settingsChanged
         self.chat = chat
         folder = journal.folder
         self.snapshot = snapshot
@@ -97,8 +106,18 @@ final class ResearchWeb {
             }
             do {
                 switch path {
-                case "api/settings": try chat.save(input)
-                case "api/settings/remove": try chat.disconnect()
+                case "api/settings": try chat.save(input); settingsChanged()
+                case "api/settings/remove": try chat.disconnect(); settingsChanged()
+                case "api/life/enable","api/life/disable","api/life/tick","api/life/play-review":
+                    json(connection,["message":try lifeAction(String(path.split(separator:"/").last!))]); return
+                case "api/diary/enable","api/diary/disable","api/diary/write":
+                    json(connection,["message":try diaryAction(String(path.split(separator:"/").last!))]); return
+                case "api/diary/open":
+                    if let day = input["day"] as? String, let revision = input["revision"] as? String,
+                       try journal.diaries().contains(where: { $0["day"] as? String == day && $0["revision"] as? String == revision }) {
+                        _ = try journal.record(.diaryOpened,"","",detail:["diary_day":day,"revision":revision])
+                    }
+                    json(connection,[:]); return
                 case "api/settings/test":
                     chat.testConnection { result in
                         switch result {
@@ -120,6 +139,8 @@ final class ResearchWeb {
             return
         }
         let needle = String((target.queryItems?.first(where: { $0.name == "q" })?.value ?? "").prefix(256))
+        let day = target.queryItems?.first(where:{ $0.name == "day" })?.value.flatMap { $0.isEmpty ? nil : $0 }
+        let reference = target.queryItems?.first(where:{ $0.name == "ref" })?.value
         let live = path == "api/status" ? snapshot() : [:]
         reads.async {
             do {
@@ -133,27 +154,38 @@ final class ResearchWeb {
                         base.appendingPathComponent("web").appendingPathComponent(path.isEmpty ? "index.html" : path)
                     data = try Data(contentsOf: file)
                     type = ["":"text/html; charset=utf-8","style.css":"text/css","app.js":"application/javascript","fish.webp":"image/webp"][path]!
-                case "api/status","api/events","events.csv","events.json":
+                case "api/status","api/moments","api/events","api/behavior","api/diaries","events.csv","events.json":
                     let journal = try Journal(reading:self.folder)
                     type = "application/json"
                     switch path {
+                    case "api/moments":
+                        data = try self.archive.page(journal,day:day,search:needle,reference:reference)
                     case "api/status":
                         var status = live
                         status["counts"] = try journal.totals()
                         status["labels"] = Journal.labels
                         data = try JSONSerialization.data(withJSONObject:status)
+                    case "api/diaries": data = try JSONSerialization.data(withJSONObject:journal.diaries())
+                    case "api/behavior":
+                        data = try JSONSerialization.data(withJSONObject:journal.rows(recentOnly:true,only:[
+                            .playStarted,.riceMoved,.chaseStarted,.riceReached,.playEnded,
+                            .touch,.drag,.dragRelease,.feed,.sleep,.mealFinished,.sleepBubblePopped,.dreamTalkDisplayed,.lifeTick,.expression,.behaviorTriggered,.walkStarted,.walkEnded,.walkSkipped,
+                            .walkInterrupted,.animationDrawn,.animationInterrupted,.bubbleDrawn,.hidden,.shown,.chatDisplayed]))
                     case "api/events":
                         let types = Journal.labels.filter { !needle.isEmpty && $0.value.localizedCaseInsensitiveContains(needle) }.map(\.key)
                         data = try JSONSerialization.data(withJSONObject:journal.rows(recentOnly:true,matching:needle,types:types))
                     default:
                         let csv = path.hasSuffix(".csv")
-                        data = try journal.export(csv:csv)
+                        data = try journal.export(csv:csv,on:day)
                         if csv { type = "text/csv; charset=utf-8" }
-                        attachment = "Content-Disposition: attachment; filename=\"\(path)\"\r\n"
+                        let filename = day.map { "events-" + $0 + (csv ? ".csv" : ".json") } ?? path
+                        attachment = "Content-Disposition: attachment; filename=\"\(filename)\"\r\n"
                     }
                 default: self.send(connection,"404 Not Found","text/plain",Data()); return
                 }
                 self.send(connection,"200 OK",type,data,attachment)
+            } catch is Journal.InvalidCalendarDate {
+                self.send(connection,"400 Bad Request","text/plain; charset=utf-8",Data("日期格式无效".utf8))
             } catch { self.send(connection,"500 Internal Server Error","text/plain",Data("Read failed".utf8)) }
         }
     }

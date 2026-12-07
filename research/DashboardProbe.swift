@@ -26,20 +26,41 @@ final class DashboardProbe: NSObject, WKNavigationDelegate {
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         let script = """
-        const wait = () => new Promise(r=>setTimeout(r,70));
-        for(let i=0;i<45 && document.querySelector('#total')?.textContent==='—';i++) await wait();
-        if(Number(document.querySelector('#total').textContent)!==count) return 'wrong total';
+        const wait = async predicate => {
+            for(let i=0;i<50;i++){
+                if(predicate()) return true;
+                await new Promise(r=>setTimeout(r,60));
+            }
+            return false;
+        };
+        const get = async url => {
+            const res=await fetch(url);
+            if(!res.ok) throw Error(url+' '+res.status);
+            return res.json();
+        };
+        const cards = id => [...document.querySelectorAll('#'+id+' article.moment')];
+        const technical = /动画首次绘制|动画被打断|动画循环一轮|开始位移|event_payload/;
+        if(!await wait(()=>cards('recent').length)) return 'missing recent moments';
+        if(technical.test(document.querySelector('#recent').innerText)) return 'technical entry on home';
         if(!document.querySelector('.portrait img').naturalWidth) return 'missing portrait';
         document.querySelector('[data-page="events"]').click();
-        for(let i=0;i<45 && !document.querySelector('details');i++) await wait();
-        if(!document.querySelector('details')) return 'missing event list';
-        const rows=await (await fetch('events.json')).json();
-        const csv=await (await fetch('events.csv')).text();
-        if(rows.length!==count || !csv.includes(rows[0].event_id)) return 'incorrect export';
+        if(!await wait(()=>cards('rows').length)) return 'missing interaction moments';
+        const [day,rows,csv]=await Promise.all([get('api/moments'),get('events.json'),fetch('events.csv').then(r=>r.text())]);
+        if(rows.length!==count || !csv.includes(rows[0].event_id) || !rows.some(r=>r.event_type==='animationDrawn')) return 'incorrect raw exports';
+        const ids=cards('rows').map(c=>c.dataset.id);
+        if(!ids.length || ids.some(id=>!day.moments.some(m=>m.id===id)) || technical.test(document.querySelector('#rows').innerText)) return 'incorrect timeline';
+        const dailyURL=new URL(document.querySelector('#dayJSON').href);
+        if(dailyURL.searchParams.get('day')!==day.day || (await get(dailyURL)).length!==count) return 'incorrect day export';
+        const rawFeed=rows.find(r=>r.event_type==='feed');
+        const linked=await get('api/moments?ref='+encodeURIComponent(rawFeed.event_id));
+        const feed=linked.moments.find(m=>m.id===rawFeed.event_id || m.sourceIDs.includes(rawFeed.event_id));
+        if(!feed || linked.day!==day.day || !feed.behavior) return 'unresolved action reference';
         const q=document.querySelector('#query');
-        q.value=rows[0].event_id;q.dispatchEvent(new Event('input'));
-        for(let i=0;i<45;i++){await wait();if(document.querySelectorAll('details').length<count) break;}
-        if(!document.querySelector('details pre')?.textContent.includes(rows[0].event_id)) return 'incorrect search';
+        q.value=feed.title;q.dispatchEvent(new Event('input'));
+        if(!await wait(()=>cards('rows').some(c=>c.dataset.id===feed.id) && cards('rows').length<ids.length)) return 'incorrect readable search';
+        document.querySelector('[data-page="life"]').click();
+        if(!await wait(()=>cards('behaviors').some(c=>c.dataset.id===feed.id))) return 'missing behavior';
+        if(technical.test(document.querySelector('#behaviors').innerText)) return 'technical entry in behavior journal';
         document.querySelector('[data-page="affect"]').click();
         if(document.querySelector('#affect').hidden) return 'missing affect view';
         const status=await (await fetch('api/status')).json();
