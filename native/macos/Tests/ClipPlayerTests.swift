@@ -94,3 +94,26 @@ final class ClipPlayerTests: XCTestCase {
         XCTAssertEqual(player.frame, "poke/1")
     }
 }
+
+extension ClipPlayerTests {
+    func testStyledArtKeepsIdentityAndLocksGaitDuringLeg() {
+        let player = ClipPlayer(manifest:["clips":[
+            "idle":["frames":["a","b","c"],"frameMs":30,"loop":true],
+            "idle_bored":["frames":["sad"],"frameMs":57,"loop":true],
+            "stroll_walk":["frames":["step"],"frameMs":50,"loop":true],
+            "stroll_walk_bored":["frames":["shuffle"],"frameMs":69,"loop":true]
+        ]])
+        _ = player.advance(elapsedMs:75)
+        player.setPresence("bored")
+        XCTAssertEqual(player.frame,"sad")
+        XCTAssertEqual(player.activeClipName,"idle")
+        XCTAssertEqual(player.advance(elapsedMs:59),"idle")
+        player.play("stroll_walk")
+        player.setPresence("neutral")
+        XCTAssertEqual(player.frame,"shuffle")
+        XCTAssertEqual(player.activeClip.frameMs,69)
+        player.play("idle")
+        player.setPresence("neutral")
+        XCTAssertEqual(player.frame,"a")
+    }
+}

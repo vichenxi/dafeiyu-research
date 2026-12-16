@@ -67,3 +67,37 @@ main{margin-left:220px;padding:36px clamp(22px,4vw,70px) 70px;max-width:1460px}h
   .moment-facts {column-gap:9px}
   .bar {flex-wrap:wrap}
 }
+.checks{margin-bottom:17px}
+.checks summary{cursor:pointer;font:600 18px var(--serif)}
+.checks summary span{float:right;color:var(--muted);font:400 13px/1.7 -apple-system,sans-serif}
+.checks summary span.attention,.checks .attention strong{color:#a34031}
+.checks small,#healthRows span{font-size:12px;color:var(--muted)}
+#healthRows{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:18px;padding:14px 0;margin-bottom:12px;border-block:1px solid var(--line)}
+#healthRows strong,#healthRows small{display:block;overflow-wrap:anywhere}
+#healthRows strong{font-size:15px;margin:3px 0}
+.privacy-tools {margin:0 4px 16px;color:var(--muted);font-size:13px;line-height:1.65}
+.privacy-tools summary {cursor:pointer;color:var(--accent)}
+.privacy-tools p {margin-top:7px}
+.privacy-button {padding:5px 0;white-space:nowrap}
+.moment-heading .privacy-button {margin-left:auto;font-size:12px}
+.privacy-button:disabled {opacity:.5;cursor:wait}
+#excludedList {max-height:18rem;overflow:auto}
+#excludedList .bar {border-top:1px solid var(--line);margin-top:6px}
+#privacyFeedback {color:var(--accent)}
+
+.hobby-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:14px 0}
+.hobby-grid section{display:flex;flex-direction:column;align-items:flex-start;border:1px solid var(--line);border-radius:13px;background:#fffafb;padding:12px 16px 16px}
+.hobby-grid section:nth-child(2){background:#f7f9fe;border-color:#e0e8f3}
+.hobby-grid section:last-child{background:#fcfaf5;border-color:#ede6d7}
+.hobby-title{display:flex;align-items:center;gap:4px}
+.hobby-title img{width:88px;height:74px;object-fit:contain;margin-left:-10px}
+.hobby-title span,.hobby-lookup a{font-size:12px;color:var(--muted)}
+#pastimes h3{font-size:16px;font-family:var(--serif);margin:0}
+.hobby-grid p{font-size:14px;line-height:1.75;flex:1;margin:10px 0 16px}
+.hobby-lookup{border-top:1px solid var(--line);margin-top:16px;padding-top:15px}
+#lookupResult{border-left:3px solid #8aa0be;padding:2px 14px;margin:12px 0;line-height:1.75}
+#lookupResult p{margin:0 0 4px}
+#hobbyFeedback,#lookupNotice{color:var(--accent);font-size:13px;margin:8px 0}
+#hobbyFeedback:empty,#lookupNotice:empty{display:none}
+@media(max-width:1080px){.hobby-grid{grid-template-columns:1fr}.hobby-grid section{display:grid;grid-template-columns:minmax(176px,1fr) 1.7fr auto;align-items:center;gap:12px;padding:8px 12px}.hobby-grid p{margin:0}}
+@media(max-width:850px){.hobby-grid section{grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;padding:8px 14px 14px}.hobby-grid p{grid-column:1/-1}.hobby-grid button{grid-column:2;grid-row:1}.hobby-title img{width:70px;height:58px}}

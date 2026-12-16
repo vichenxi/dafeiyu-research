@@ -62,6 +62,33 @@ struct Persona {
     private static let behaviorClips: Set<String> = ["dependency","angry","sleepy","yawn","welcome","blanket_sleep","meal_rice"]
     static func isBehaviorClip(_ clip: String) -> Bool { behaviorClips.contains(clip) }
     var isAngry: Bool { mood == "hostile" || emotions["anger", default:0] >= card.angerThreshold }
+    // This is a read-only projection. Idle art and gait cannot award emotion
+    // points or change the source of a life decision. A stroll's own tiny
+    // joy stimulus must not turn an otherwise neutral walk into a celebration.
+    var presenceStyle: String {
+        if isAngry { return "hostile" }
+        if let key = emotions.keys.sorted().max(by: { emotions[$0]! < emotions[$1]! }),
+           emotions[key,default:0] >= 0.16 {
+            switch key {
+            case "anger","irritation": return "hostile"
+            case "fear": return "anxious"
+            case "disappointment": return "bored"
+            case "drowsiness": return "sleepy"
+            case "liking": return "docile"
+            case "dependency","hope": return "dependent"
+            case "satisfaction","relief": return "relaxed"
+            case "welcome": return "exuberant"
+            case "joy" where valence > 0.15: return "exuberant"
+            case "surprise" where valence < -0.1: return "anxious"
+            default: break
+            }
+        }
+        if valence >= 0.60 { return "exuberant" }
+        if valence < -0.20 && pad.x >= 0 { return pad.y > 0.18 ? "anxious" : "bored" }
+        if abs(valence) < 0.12 && abs(pad.x - card.traits.rest.x) < 0.1 { return "neutral" }
+        return mood
+    }
+
     var expression: (key:String, clip:String) {
         if let key = emotions.keys.sorted().max(by: { emotions[$0]! < emotions[$1]! }), emotions[key]! >= 0.10 {
             return (key, card.emotionClips[key]!)

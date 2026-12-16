@@ -46,14 +46,19 @@ private struct ConversationView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment:.leading,spacing:10) {
-                        if chat.lines.isEmpty {
+                        if chat.lines.isEmpty && (chat.quote == nil || !chat.ready) {
                             Text(chat.ready ? "想和我说什么？" : "先到接口设置连接 DeepSeek，再来和我聊天吧。")
                                 .foregroundStyle(.secondary).padding(.vertical,10)
                         }
                         ForEach(chat.lines) { line in
                             HStack {
                                 if line.role == "user" { Spacer(minLength:32) }
-                                Text(line.text).textSelection(.enabled).padding(10)
+                                VStack(alignment:.leading,spacing:5) {
+                                    if let original = line.replyingTo {
+                                        Text("回复大肥鱼 · " + original).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Text(line.text).textSelection(.enabled)
+                                }.padding(10)
                                     .background(line.role == "user" ? ink.opacity(0.13) : Color(nsColor:.controlBackgroundColor),
                                                 in:RoundedRectangle(cornerRadius:12))
                                     .background(ReplyDraw { chat.didDisplay(line) })
@@ -67,12 +72,27 @@ private struct ConversationView: View {
             }
             Divider()
             VStack(alignment:.leading,spacing:8) {
+                if let quote = chat.quote, !chat.waiting {
+                    HStack(alignment:.top,spacing:8) {
+                        Image(systemName:"arrowshape.turn.up.left.fill").font(.caption).foregroundStyle(.secondary)
+                        VStack(alignment:.leading,spacing:3) {
+                            Text("回复大肥鱼 · 随下一条消息发送").font(.caption).foregroundStyle(.secondary)
+                            Text(quote.text).font(.callout).fixedSize(horizontal:false,vertical:true)
+                        }
+                        Spacer(minLength:0)
+                        Button {
+                            chat.cancelReply()
+                            composing = true
+                        } label: { Image(systemName:"xmark.circle.fill").foregroundStyle(.secondary) }
+                            .buttonStyle(.plain).help("取消引用").accessibilityLabel("取消引用")
+                    }.padding(9).background(ink.opacity(0.09),in:RoundedRectangle(cornerRadius:10))
+                }
                 if !chat.notice.isEmpty { Text(chat.notice).font(.caption).foregroundStyle(.secondary) }
                 TextField("给大肥鱼写一句…",text:$chat.draft).textFieldStyle(.roundedBorder)
                     .focused($composing).onSubmit { chat.send() }.disabled(!chat.ready || chat.waiting)
                 HStack {
                     Button("清空本次对话") { confirmClear = true }.buttonStyle(.link)
-                        .disabled(chat.lines.isEmpty && chat.draft.isEmpty)
+                        .disabled(chat.lines.isEmpty && chat.draft.isEmpty && chat.quote == nil)
                     Spacer()
                     Button("发送") { chat.send() }.buttonStyle(.borderedProminent).tint(ink)
                         .disabled(!chat.ready || chat.waiting || chat.draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
@@ -80,8 +100,9 @@ private struct ConversationView: View {
             }.padding(12)
         }.frame(minWidth:355,minHeight:320)
         .onAppear { composing = true }
+        .onChange(of:chat.quote?.id) { _, id in if id != nil { composing = true } }
         .confirmationDialog("清空本次对话？",isPresented:$confirmClear) {
-            Button("清空",role:.destructive) { chat.reset() }
+            Button("清空",role:.destructive) { chat.clearConversation() }
         } message: { Text("聊天窗口和后续回复使用的近期上下文会一起清空。") }
     }
 }
@@ -103,8 +124,8 @@ final class ChatWindow: NSObject, NSWindowDelegate {
         window.contentView = NSHostingView(rootView:ConversationView(chat:chat,settings:settings))
         window.delegate = self
     }
-    func show(beside pet: PetController) {
-        chat.open()
+    func show(beside pet: PetController, replyingTo line: String? = nil, source: String? = nil) {
+        chat.open(replyingTo:line,source:source)
         if !window.isVisible, let panel = pet.panel, let view = pet.contentView {
             let fish = panel.convertToScreen(view.convert(pet.petRect(),to:nil))
             let area = panel.screen?.visibleFrame ?? fish
@@ -116,5 +137,5 @@ final class ChatWindow: NSObject, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps:true)
         window.makeKeyAndOrderFront(nil)
     }
-    func windowWillClose(_ notification: Notification) { chat.reset() }
+    func windowWillClose(_ notification: Notification) { chat.clearConversation() }
 }

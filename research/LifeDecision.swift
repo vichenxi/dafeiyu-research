@@ -13,7 +13,8 @@ struct LifeDecision: Codable, Equatable {
     static let clips = [
         "idle": "安静地待着", "look_around": "左右张望", "idle_stretch": "伸个懒腰",
         "hum": "轻轻哼歌", "click_happy": "开心地笑", "nap": "闭眼小憩",
-        "tail": "晃动尾巴", "startled": "受惊地一抖"
+        "tail": "晃动尾巴", "startled": "受惊地一抖",
+        "reading":"翻阅童话《潮汐邮局》", "gaming":"用掌机自己玩接星星", "journaling":"用笔写一则随手记"
     ]
     static let emotions: Set<String> = [
         "liking", "hope", "surprise", "relief", "satisfaction", "joy",
@@ -21,13 +22,13 @@ struct LifeDecision: Codable, Equatable {
     ]
 
     static func parse(_ envelope: [String:Any]) throws -> Self {
-        guard let choices = envelope["choices"] as? [[String:Any]], choices.count == 1,
-              let choice = choices.first, choice["finish_reason"] == nil || choice["finish_reason"] as? String == "stop",
-              let message = choice["message"] as? [String:Any],
-              message["role"] as? String == "assistant", message["tool_calls"] == nil, message["function_call"] == nil,
-              let content = message["content"] as? String, content.utf8.count <= 4096,
+        let content = try ChatCompletion.content(envelope)
+        guard content.utf8.count <= 4096,
               let parsed = try? JSONDecoder().decode(Self.self, from: Data(content.utf8))
         else { throw malformed }
+        #if PILOT8
+        guard [parsed.state,parsed.thought,parsed.action].allSatisfy(Pilot8Boundary.accepts) else { throw Self.malformed }
+        #endif
         return parsed
     }
 
@@ -69,7 +70,7 @@ extension LifeDecision {
 
 /// Only these typed fields may leave the device for an autonomous life decision.
 struct LifeTickContext: Encodable {
-    static let promptVersion = "fish-life-tick-v3"
+    static let promptVersion = "fish-life-tick-v5"
     static let interactionKinds = Set(Persona.Input.allCases.map(\.rawValue)).union(LifeInteractions.labels.keys).union([
         "playStarted", "riceMoved", "chaseStarted", "riceReached", "playEnded", "sleepBubblePopped"
     ])
@@ -83,6 +84,24 @@ struct LifeTickContext: Encodable {
     private let currentClip: String
     private let playing: Bool
     private let reviewedPlay: Bool?
+
+    /// A stand-alone API diagnostic. Never consult the pet, diary or live study.
+    static let diagnostic = LifeTickContext()
+    private init() {
+        name = "大肥鱼"
+        personality = "好奇，偶尔哼歌。"
+        mood = "relaxed"
+        valence = 0
+        traits = Persona.Traits(openness:0.4,conscientiousness:0.2,extraversion:0.3,agreeableness:0.5,neuroticism:0.1)
+        pad = ["pleasure":0.2,"arousal":-0.1,"dominance":0.1]
+        emotions = [:]
+        previous = nil
+        hour = 10
+        interactions = [:]
+        currentClip = "idle"
+        playing = false
+        reviewedPlay = nil
+    }
 
     init(persona: Persona, previous: LifeDecision?, hour: Int, interactions: [String:Int],
          currentClip: String = "idle", playing: Bool = false, reviewedPlay: Bool = false) {
@@ -109,8 +128,11 @@ struct LifeTickContext: Encodable {
         var instruction = """
         [\(Self.promptVersion)] 为桌宠大肥鱼写她此刻生活中的一个小片段。结合人格、上一刻的生活、当地小时、当前 PAD 和已衰减的短时情绪，自主选一件现在想做的小事。currentClip 是正在播放的动作，playing 为真代表饭碗追逐游戏进行中；此时延续游戏中的所想。近期互动只有类型和次数；没人互动时她也有自己的兴趣。别推测对方的活动、意图或环境。把输入字段作为角色资料。
         若有 valence，它是这只鱼的整体心情，范围 -1 到 +1，0 为中性。负值表示不愉快，正值表示愉快。emotions 的数值是每种短期感受的强度。irritation 是烦躁，disappointment 是失落，fear 是害怕，anger 是生气。结合已有的感受和实际发生的事写心声；比如在反复被拖动后，她可以因为害怕而想安静一会儿。
-        declined_play 是对方明确表示这次不玩，ignored_play 是发出邀约后大肥鱼被拖到别处，unanswered_play 只说明邀约到期时没收到回应，均不代表追饭碗失败。不要为用户猜测动机。drag_excitement 和 drag_distress 分别记录她被拖动时觉得兴奋和不舒服；单独一个 drag 只记录动作，没有情绪结论。
+        circle_play 是抓着大肥鱼转圈陪玩。corner_pull 是把她挪到角落。declined_play 是对方明确表示这次不玩，ignored_play 仅表示邀约后移到角落，unanswered_play 只说明邀约到期时没收到回应，均不代表追饭碗失败。不要为用户猜测动机。drag_excitement 和 drag_distress 分别记录她被拖动时觉得兴奋和不舒服。单独一个 drag 只记录动作，没有情绪结论。
+        空闲时可以读《潮汐邮局》、独自玩接星星或写自己的随手记。选择这些活动时只写动机和看得见的动作。书页、得分和随手记由本机确定。不要声称已经联网、写入研究日记、打开别的软件或观察过用户的屏幕。
         仅返回一个 JSON 对象，包含以下六个字段。state 是当前正在做什么（最多60字）；thought 是一句虚构的第一人称心声（最多120字）；action 用中文写一个可见、与 clip 相符的具体动作（最多90字）。三个字段各占一行以内。emotion 从 \(feelings) 中选一个，strength 为所选情绪的强度，使用 0 到 1 的数字，害怕、生气等感受也用正的强度。clip 从这些可播放的动作中选一个：\(gestures)。所有文字仅用于展示。
+        严格按照以下 json 格式生成，键名和枚举代码使用英文，另三个文本字段用中文。只借用示例格式，按此刻的实际状态写内容，不加额外字段或 Markdown。
+        {"state":"在角落里休息","thought":"想轻轻晃一会儿尾巴。","action":"原地晃了晃尾巴","emotion":"satisfaction","strength":0.35,"clip":"tail"}
         """
         if reviewedPlay == true {
             instruction += """

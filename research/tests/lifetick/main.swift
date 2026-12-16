@@ -28,8 +28,18 @@ for (field, invalid) in [
 }
 check((try? LifeDecision.parse(envelope(fields.filter { $0.key != "thought" }))) == nil, "accepted missing thought")
 let encoded = String(decoding:try JSONEncoder().encode(decision), as:UTF8.self)
+for metadata in [
+    ["function_call":NSNull(),"tool_calls":NSNull()],
+    ["tool_calls":[],"server_tool_calls":[]]
+] as [[String:Any]] {
+    var message: [String:Any] = ["role":"assistant", "content":" \n" + encoded + "\n "]
+    message.merge(metadata) { old,_ in old }
+    let result = try LifeDecision.parse(["choices":[["message":message,"finish_reason":"stop"]]])
+    check(result == decision, "compatible optional metadata rejected")
+}
 for (message, finish) in [
-    (["role":"assistant","content":encoded,"tool_calls":[]], "stop"),
+    (["role":"assistant","content":encoded,"tool_calls":[["type":"function"]]], "stop"),
+    (["role":"assistant","content":encoded,"server_tool_calls":[["type":"function"]]], "stop"),
     (["role":"assistant","content":encoded,"function_call":["name":"anything"]], "stop"),
     (["role":"assistant","content":encoded], "length"),
     (["role":"user","content":encoded], "stop")
@@ -39,7 +49,8 @@ for (message, finish) in [
 
 let card = try Data(contentsOf:URL(fileURLWithPath:"research/persona.json"))
 let manifest = try JSONSerialization.jsonObject(with:Data(contentsOf:URL(fileURLWithPath:"assets/pet-manifest.json"))) as! [String:Any]
-let assets = manifest["clips"] as! [String:Any]
+let extraClips = try JSONSerialization.jsonObject(with:Data(contentsOf:URL(fileURLWithPath:"assets/hobbies.json"))) as! [String:Any]
+let assets = (manifest["clips"] as! [String:Any]).merging(extraClips) { _,new in new }
 check(Set(assets.keys).isSuperset(of:LifeDecision.clips.keys), "unknown life animation")
 var fish = try Persona(data:card, clips:Set(assets.keys).union(["stroll_run","stroll_walk"]))
 _ = fish.react(.head_pat, at:1)
@@ -48,7 +59,13 @@ let context = LifeTickContext(persona:snapshot, previous:decision, hour:12,
                               interactions:["head_pat":1, "riceReached":115, "not-for-model":1, "chat":0],
                               currentClip:"not-for-model", playing:true)
 let messages = try context.messages()
-check(messages.count == 2 && messages.first?["content"]?.hasPrefix("[fish-life-tick-v3]") == true, "wrong prompt version")
+check(messages.count == 2 && messages.first?["content"]?.hasPrefix("[fish-life-tick-v5]") == true, "wrong prompt version")
+let example = messages[0]["content"]!.components(separatedBy:"\n").last!
+check((try? JSONDecoder().decode(LifeDecision.self,from:Data(example.utf8))) != nil, "prompt lacks a usable JSON example")
+for gesture in ["circle_play","corner_pull"] {
+    check(LifeTickContext.interactionKinds.contains(gesture) && messages[0]["content"]!.contains(gesture),
+          "missing gesture from life request vocabulary")
+}
 let input = messages[1]["content"]!
 let json = try JSONSerialization.jsonObject(with:Data(input.utf8)) as! [String:Any]
 check(!input.contains("not-for-model") && json["currentClip"] as? String == "unknown" && json["playing"] as? Bool == true,

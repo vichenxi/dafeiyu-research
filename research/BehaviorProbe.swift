@@ -60,11 +60,22 @@ func verifyBehaviors(_ companion: Companion) throws {
                   "Missing negative mood change for " + input)
         try pose(clip)
     }
-    // With no prior trend, single drops stay ordinary until the third release.
+    // Tiny adjustments should never add to a rapid burst of long drags.
+    guard let panel = pet.panel, let frame = panel.screen?.visibleFrame else { throw Journal.Failure() }
+    pet.moveToPet(frame.midX - pet.petRect().width / 2, frame.midY - pet.petRect().height / 2)
+    for _ in 1...3 {
+        pet.beginPress()
+        pet.beginDrag()
+        panel.setFrameOrigin(CGPoint(x:panel.frame.minX + 9,y:panel.frame.minY))
+        pet.updateDrag()
+        pet.endDrag()
+        try pose("dragging_release")
+    }
     for n in 1...3 {
         pet.beginPress()
         pet.beginDrag()
         try pose("dragging")
+        panel.setFrameOrigin(CGPoint(x:panel.frame.minX + (n == 2 ? -210 : 210),y:panel.frame.minY))
         pet.updateDrag()
         pet.endDrag()
         if n < 3 { try pose("dragging_release") }

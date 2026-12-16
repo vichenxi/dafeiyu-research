@@ -50,8 +50,23 @@ final class ClipPlayer {
         loop = activeClip.loop
     }
 
+    // Preserve the logical clip for interaction gates, journal chains and
+    // looping. Only the drawings and frame intervals change with mood.
+    private(set) var presence = "neutral"
+    func setPresence(_ style: String) {
+        guard presence != style, activeClipName != "stroll_walk" else { return }
+        presence = style
+        if activeClipName == "idle" { frameIndex = 0; frameElapsedMs = 0 }
+    }
+    func styledClip(_ name: String) -> Clip? {
+        if (name == "idle" || name == "stroll_walk"), let art = clips[name + "_" + presence] {
+            return Clip(name:name,frames:art.frames,frameMs:art.frameMs,loop:art.loop)
+        }
+        return clips[name]
+    }
+
     var activeClip: Clip {
-        clips[activeClipName] ?? Clip(name: activeClipName, frames: [], frameMs: 180, loop: false)
+        styledClip(activeClipName) ?? Clip(name: activeClipName, frames: [], frameMs: 180, loop: false)
     }
 
     var frame: String {

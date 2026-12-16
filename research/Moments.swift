@@ -6,6 +6,7 @@ struct Moment: Codable {
     let thoughtTimestamp, reviewEmotion, reviewBefore, reviewAfter, reviewMood: String?
     let valenceBefore, valenceAfter, reviewValenceBefore, reviewValenceAfter: Double?
     let sourceIDs: [String]
+    var invitationStatus: String? = nil
 }
 
 /// A read-only view of actions. Parent IDs are the only way to join independent interactions.
@@ -34,7 +35,7 @@ enum MomentProjector {
     private static let moods = ["relaxed":"舒展","exuberant":"雀跃","docile":"温顺","dependent":"依恋",
                                 "bored":"沉闷","anxious":"不安","hostile":"愠怒","disdainful":"冷淡"]
     private static let legacyActivities = ["dreaming":"做梦","exploring":"四处张望","resting":"歇一会儿","anticipating":"惦记下一件小事"]
-    private static let poses = ["meal_rice":"打开电饭煲，用勺子舀饭", "dependency":"抱着手摇了摇尾巴", "angry":"叉着腰嘟起了嘴",
+    private static let poses = ["reading":"捧着书翻了一页", "gaming":"捧起掌机玩接星星", "journaling":"握着笔写了几行字", "dizzy":"落地后晕乎乎地晃了晃", "circle_flight":"张开手飞了起来", "meal_rice":"打开电饭煲，用勺子舀饭", "dependency":"抱着手摇了摇尾巴", "angry":"叉着腰嘟起了嘴",
                                 "sleepy":"闭着眼揉了揉眼睛", "yawn":"打了个哈欠", "blanket_sleep":"钻进小被子睡觉",
                                 "welcome":"伸开双手迎了上来", "eat_token":"吃了一口点心", "idle_stretch":"伸了个懒腰",
                                 "hum":"哼起了小曲", "look_around":"向左右张望", "nap":"闭上眼打盹", "click_happy":"开心地晃了晃",
@@ -45,7 +46,7 @@ enum MomentProjector {
     private static let outcomes: Set<String> = ["riceMoved","chaseStarted","riceReached","playEnded","personaDecision","expression",
             "behaviorTriggered","walkStarted","walkEnded","walkSkipped","walkInterrupted","animationStarted","animationContinued",
             "animationDrawn","animationEnded","idleReturned","bubbleRequested","bubbleDrawn","dreamTalkDisplayed","mealFinished",
-            "dragRelease","chatReceived","chatDisplayed","chatFailed","chatCancelled"]
+            "dragRelease","chatReceived","chatDisplayed","chatFailed","chatCancelled","playInvitationShown","menuOpened"]
 
     static var eventKinds: [String] { anchors.union(outcomes).sorted() }
 
@@ -100,6 +101,44 @@ enum MomentProjector {
         return value
     }
 
+    /// One stroll may have several legs. Only the last movement event determines
+    /// whether a return has actually completed, even when an earlier leg ended.
+    private static func strollSummary(_ events: [Event]) -> (String,String) {
+        guard let last = events.last(where: { ["walkStarted","walkEnded","walkSkipped","walkInterrupted"].contains($0.kind) })
+        else { return ("在桌面散步","她准备出发去散步。") }
+        let start = events.last { $0.kind == "walkStarted" }
+        let mode = last.data["mode"] ?? start?.data["mode"]
+        let route = last.data["route"] ?? start?.data["route"]
+        let ended = last.kind == "walkEnded"
+        let stopped = last.kind == "walkInterrupted" || last.kind == "walkSkipped"
+        if start == nil && !ended {
+            return ("在桌面散步","她准备散步，这一趟没迈开步。")
+        }
+        if mode == "excursion" {
+            if route == "return" && ended && last.data["continues"] != "yes" {
+                return ("全屏小跑","她在屏幕上跑了一阵，最后回到了屏幕下沿。")
+            }
+            if stopped { return ("全屏小跑","她在屏幕上跑了一段，途中停了下来。") }
+            if route == "return" { return ("全屏小跑","她跑了一阵，正往屏幕下沿跑。") }
+            return ("全屏小跑",ended ? "她在屏幕上跑了一段，停下来歇了歇。" : "她迈开步子，在屏幕上跑了起来。")
+        }
+        if mode == "bottom" {
+            if route == "settle" {
+                if stopped { return ("走向屏幕下沿","她往屏幕下沿走，途中停了下来。") }
+                return ("走向屏幕下沿",ended ? "她走到了屏幕下沿。" : "她正往屏幕下沿走。")
+            }
+            if route == "bottom" {
+                let title = "沿屏幕下沿散步"
+                if stopped { return (title,"她沿着屏幕下沿走了一段，途中停了下来。") }
+                return (title,ended ? "她沿着屏幕下沿走完了一段路。" : "她正在屏幕下沿散步。")
+            }
+        }
+        // Historical "return" meant an arbitrary anchor, not the bottom of a display.
+        if ended { return ("在桌面散步","她在桌面上走完了一段路。") }
+        if stopped { return ("在桌面散步","她在桌面走了一段，途中停了下来。") }
+        return ("在桌面散步","她迈开步子，在桌面上散起步来。")
+    }
+
     private static func makeMoment(_ events: [Event]) -> Moment? {
         guard let root = events.first else { return nil }
         let kinds = Set(events.map(\.kind))
@@ -128,6 +167,7 @@ enum MomentProjector {
         let speech = lines.isEmpty ? nil : lines.joined(separator:"\n")
         var title: String
         var behavior: String
+        var invitationStatus: String?
         switch root.kind {
         case "playStarted":
             title = "一起追饭碗"
@@ -142,12 +182,34 @@ enum MomentProjector {
                 else if chases > 0 && kinds.contains("playEnded") { behavior += "，结束时还没有追到" }
                 behavior += "。"
             } else { behavior = accepted ? "桌面上出现了一碗饭。" : "你喊她一起玩，桌面上出现了一碗饭。" }
-            if accepted { behavior = "你答应了她的陪玩邀请。" + behavior }
+            if accepted {
+                invitationStatus = "已回应 · 陪她玩"
+                behavior = "你答应了她的陪玩邀请。" + behavior
+            }
             if let action = tick?.data["action"] { behavior += "回看这局时，她想做的动作是「" + action + "」。" }
         case "playInvitationReply":
+            invitationStatus = "已回应"
             switch root.data["result"] {
             case "declined": title = "婉拒了陪玩邀请"; behavior = "你告诉她这次先不玩。"
-            case "unanswered": title = "陪玩邀请未获回应"; behavior = "她等了一会儿，这次邀请没有收到答复。"
+            case "later": title = "稍后再玩"; behavior = "你点了「稍后」，她收起了邀请。"
+            case "chat": title = "回应邀请，打开聊天"; behavior = "你点了「聊聊」，打开了对话窗口。"
+            case "unanswered":
+                title = "陪玩邀请未获回应"
+                invitationStatus = "超时未回应"
+                behavior = root.data["menu_opened"] == "true" ?
+                    "你打开过回应菜单，两分钟内没有选定回应。" : "她等了一会儿，这次邀请没有收到答复。"
+            case "not_shown":
+                title = "陪玩邀请未确认展示"
+                invitationStatus = "未确认展示"
+                behavior = "这次没有记录到气泡或回应按钮的绘制，未计入超时。"
+            case "interrupted":
+                title = "陪玩邀请中断"
+                invitationStatus = "中断"
+                let causes = ["sleep":"屏幕或电脑休眠了","hidden":"你收起了大肥鱼","nap":"你让她去打盹",
+                              "quit":"应用退出了","focus":"自动邀玩已暂停","pause":"试记暂停了",
+                              "touch":"你碰了碰她","feed":"你给她喂了点心","unfinished_flight":"选择了带她飞，但没有完成转圈",
+                              "unavailable":"回应入口不可用"]
+                behavior = (causes[root.data["reason"] ?? ""] ?? "其他活动打断了这次等待") + "，未计入超时。"
             default: return nil
             }
         case "lifeTick":
@@ -161,20 +223,33 @@ enum MomentProjector {
             (title,behavior) = ["head_pat":("摸摸头","你摸了摸大肥鱼的头。"),"tail":("碰了碰尾巴","你碰了碰她的尾巴。"),
                                 "poke":("轻轻戳她","你轻轻戳了她一下。")][root.data["region"] ?? ""] ?? ("碰了碰大肥鱼","你碰了她一下。")
         case "stroll", "walkEnded":
-            title = "在桌面散步"
-            if kinds.contains("walkEnded") { behavior = "她在桌面上走完了一段路。" }
-            else if kinds.contains("walkInterrupted") { behavior = "她在桌面走了一段，途中停了下来。" }
-            else if kinds.contains("walkStarted") { behavior = "她迈开步子，在桌面上散起步来。" }
-            else if kinds.contains("walkSkipped") { behavior = "她准备散步，这一趟没迈开步。" }
-            else { behavior = "她准备出发去散步。" }
+            (title,behavior) = strollSummary(events)
         case "drag","dragRelease":
             title = "挪个位置"
             behavior = kinds.contains("dragRelease") ? "你拖动她，然后松开了手。" : "你伸手拖动了她。"
+            let release = events.last { $0.kind == "dragRelease" }?.data
+            if release?["invitation"] == "accepted" { invitationStatus = "已回应 · 转圈飞行" }
+            if release?["invitation"] == "moved_away" { invitationStatus = "邀约后移开" }
+            let corner = release?["gesture"] == "corner_pull"
+            if release?["gesture"] == "cancelled" {
+                title = "取消拿起"
+                behavior = "她回到了被拿起前的位置。"
+            } else if release?["gesture"] == "circle_play" {
+                title = "一起转圈飞行"
+                let laps = Int(release?["circles"] ?? "") ?? 1
+                behavior = "你带她转了 " + String(max(1,laps)) + " 圈，松手让她落地。"
+            } else if corner {
+                title = "被拉到角落"
+                behavior = "你把她拉到了屏幕角落。"
+            }
             if let trigger = events.last(where: { $0.kind == "behaviorTriggered" }) {
                 switch trigger.data["reason"] {
+                case "ignored_play" where corner:
+                    title = "邀约后被拉到角落"
+                    behavior = "她刚发出邀约，你把她拉到了屏幕角落。"
                 case "ignored_play": title = "邀约后被挪开"; behavior = "她刚邀请你一起玩，你把她拖到了别处。"
-                case "drag_excitement": title = "越玩越起劲"
-                case "drag_distress": title = "被挪动时有点难受"
+                case "drag_excitement" where !corner: title = "越玩越起劲"
+                case "drag_distress" where !corner: title = "被挪动时有点难受"
                 default: break
                 }
                 if let clip = decision?.data["clip"], events.contains(where: { $0.kind == "animationDrawn" && $0.seq > trigger.seq && $0.clip == clip }),
@@ -205,7 +280,11 @@ enum MomentProjector {
         case "expression","behaviorTriggered","personaDecision":
             let clip = root.data["clip"] ?? root.clip
             if root.kind == "behaviorTriggered", let reason = root.data["reason"], invitationReasons.contains(reason) {
-                title = "邀请你陪她玩"
+                let marker = events.first { $0.kind == "playInvitationShown" }
+                let shown = marker != nil || speech != nil
+                title = shown ? "邀请你陪她玩" : "准备发出陪玩邀请"
+                invitationStatus = shown ? (marker?.data["surface"] == "badge" ? "已展示回应按钮" : "已展示气泡") : "未确认展示"
+                if kinds.contains("menuOpened") { invitationStatus = "已打开回应菜单" }
                 behavior = reason == "pet_approached_pointer" ? "她凑到鼠标旁，想请你陪她玩一会儿。" : "她想请你陪她玩一会儿。"
                 if let displayedPose { behavior += "她" + displayedPose + "。" }
             } else if kinds.contains("mealFinished") {
@@ -232,6 +311,6 @@ enum MomentProjector {
                       reviewAfter:readableStrength(review?["active_strength"]),reviewMood:review?["mood"].flatMap { moods[$0] },
                       valenceBefore:recordedValence(affect["valence_before"]),valenceAfter:recordedValence(affect["valence_after"]),
                       reviewValenceBefore:recordedValence(review?["valence_before"]),reviewValenceAfter:recordedValence(review?["valence_after"]),
-                      sourceIDs:events.map(\.id))
+                      sourceIDs:events.map(\.id),invitationStatus:invitationStatus)
     }
 }

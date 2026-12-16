@@ -100,3 +100,25 @@ for (index,input) in [Persona.Input.stroll,.head_pat,.drag,.drop,.play,.anger].e
 archive.live(emotion:"disappointment",strength:1,at:400)
 precondition(archive.emotions["disappointment"] == nil)
 print("PASS: signed mood reversals, bounds, decay, recent interaction direction, drag amplification, declined invitations, LifeTick and legacy ALMA")
+
+// Visual selection observes ALMA, never feeds an appraisal back into it.
+let baseline = try readFish("research/persona.json")
+precondition(baseline.presenceStyle == "neutral")
+for (event, look) in [(Persona.Input.play,"exuberant"),(.anger,"hostile"),(.fear,"anxious"),
+                      (.dependency,"dependent"),(.feed,"relaxed"),(.head_pat,"docile"),
+                      (.disappointment,"bored"),(.drowsiness,"sleepy"),(.stroll,"neutral")] {
+    var instance = baseline
+    _ = instance.react(event,at:500)
+    let valence = instance.valence
+    let classification = instance.presenceStyle
+    precondition(classification == look && instance.valence == valence, "Unexpected appearance for \(event): \(classification)")
+    precondition(instance.projected(at:500+86400).presenceStyle == "neutral")
+}
+let extras = try Data(contentsOf:URL(fileURLWithPath:"assets/flight.json"))
+let supplemental = try JSONSerialization.jsonObject(with:extras) as! [String:Any]
+for key in Persona.moods + ["sleepy"] {
+    let clip = supplemental["walk_" + key] as! [String:Any]
+    let frames = clip["frames"] as! [String]
+    precondition(frames.count == 15 && frames.allSatisfy { FileManager.default.fileExists(atPath:"assets/pet/"+$0) })
+}
+print("PASS: mood-driven poses, neutral recovery and 9 synchronized gait cycles")

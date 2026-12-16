@@ -15,7 +15,7 @@ enum LifeInteractions {
                          "feed":"喂点心", "sleep":"哄睡", "chat":"聊了一句", "anger":"连续摸头引起抗议",
                          "irritation":"连续轻戳引起烦躁", "fear":"连续拖动受到惊吓", "disappointment":"追逐结束时没追到饭碗",
                          "declined_play":"邀玩被明确婉拒", "ignored_play":"发出邀约后被拖走", "unanswered_play":"邀约未收到回应",
-                         "drag_excitement":"被拖动时兴奋", "drag_distress":"被拖动时不舒服",
+                         "circle_play":"一起转圈飞行", "corner_pull":"被拉到角落", "drag_excitement":"被拖动时兴奋", "drag_distress":"被拖动时不舒服",
                          "playStarted":"邀她玩饭碗", "riceMoved":"拖动饭碗", "riceReached":"追到饭碗",
                          "sleepBubblePopped":"戳破睡眠泡泡"]
 
@@ -30,6 +30,9 @@ enum LifeInteractions {
             }
             return ["head_streak":"anger", "repeat_poke":"irritation", "repeat_drag":"fear",
                     "missed_rice":"disappointment"][reason]
+        case .dragRelease:
+            guard let gesture = detail["gesture"], ["circle_play","corner_pull"].contains(gesture) else { return nil }
+            return gesture
         case .chatSent: return "chat"
         case .drag, .feed, .sleep, .playStarted, .riceMoved, .riceReached, .sleepBubblePopped: return kind.rawValue
         default: return nil
@@ -61,6 +64,9 @@ enum LifeInteractions {
             return moment("烦得嘟起了嘴","让我清静一会儿嘛。","叉着腰，撅了撅嘴。","irritation",currentClip)
         case "angry": return moment("正叉着腰闹脾气","哼，我还气着呢。","俯下身，叉腰嘟嘴。","anger",currentClip)
         default: break
+        }
+        if cues["circle_play",default:0] > 0, cues["corner_pull",default:0] == 0, valence >= 0 {
+            return moment("刚转完圈","刚才飞起来了，尾巴还想再晃一下。","落稳后轻轻晃一晃尾巴。","joy","tail")
         }
         let negativeFeelings = ["anger","fear","irritation","disappointment"]
         func has(_ cue: String) -> Bool { cues[cue,default:0] > 0 }
@@ -107,6 +113,9 @@ enum LifeInteractions {
             return moment("稍微缓一缓","这会儿兴致不高，舒展一下身子吧。","抬起手，慢慢伸一个懒腰。","relief","idle_stretch")
         }
         switch activity {
+        case .reading: return moment("读《潮汐邮局》","想翻开书，看看下一页。","捧起小书，轻轻翻页。","hope","reading",strength:0.19)
+        case .gaming: return moment("想玩接星星","再练习一局接星星吧。","拿起掌机，按动左右键。","hope","gaming",strength:0.14)
+        case .journaling: return moment("想写随手记","今天想写点什么呢？","翻开本子，握住笔。","relief","journaling",strength:0.17)
         case .dreaming: return moment("打盹做梦","梦里的饭团怎么长出尾巴了……","闭上眼睛，把身子缩起来小憩。","drowsiness","nap")
         case .exploring: return moment("四处张望","换个方向看看，会遇见什么呢？","转过头，向左右各看一眼。","joy","look_around")
         case .resting: return moment("松松肩膀","游累了，先把腰伸直。","抬起手，慢慢伸一个懒腰。","relief","idle_stretch")

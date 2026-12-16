@@ -20,7 +20,7 @@ let package = Package(
                 "PetView.swift",
                 "main.swift",
             ],
-            sources: ["ClipPlayer.swift", "LayoutStore.swift", "PetGeometry.swift", "PetMotion.swift", "SleepNoseBubble.swift", "TaskCard.swift"]
+            sources: ["DesktopRoam.swift", "ClipPlayer.swift", "LayoutStore.swift", "PetDragPath.swift", "PetGeometry.swift", "PetMotion.swift", "SleepNoseBubble.swift", "TaskCard.swift"]
         ),
         .testTarget(
             name: "BigFishCoreTests",

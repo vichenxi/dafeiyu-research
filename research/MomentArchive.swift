@@ -36,7 +36,7 @@ final class MomentArchive {
             let needle = search.trimmingCharacters(in:.whitespacesAndNewlines)
             if !needle.isEmpty {
                 result = result.filter { item in
-                    let fields: [String?] = [item.title,item.behavior,item.mood,item.emotion,item.thought,item.speech,item.source,item.reviewEmotion,item.reviewMood]
+                    let fields: [String?] = [item.title,item.behavior,item.mood,item.emotion,item.thought,item.speech,item.source,item.reviewEmotion,item.reviewMood,item.invitationStatus]
                     return fields.compactMap { $0 }.contains { $0.localizedCaseInsensitiveContains(needle) }
                 }
             }

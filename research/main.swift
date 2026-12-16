@@ -9,15 +9,42 @@ do {
     let assetRoot = resources.appendingPathComponent("assets")
     let data = try Data(contentsOf: assetRoot.appendingPathComponent("pet-manifest.json"))
     guard let manifest = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw Journal.Failure() }
+    #if !PILOT8
+    if CommandLine.arguments.contains("--test-deepseek") || CommandLine.arguments.contains("--test-deepseek-with-prompt") {
+        guard CommandLine.arguments.count == 2 else { exit(2) }
+        Task { @MainActor in await runDeepSeekDiagnostics(allowInteraction:CommandLine.arguments.contains("--test-deepseek-with-prompt")) }
+        dispatchMain()
+    }
+    #endif
+    #if PILOT8
+    let chatTest = false, behaviorTest = false, invitationTest = false, riceTest = false
+    let routinesTest = false, hobbiesTest = false, focusTest = false, test = false
+    #else
     let chatTest = CommandLine.arguments.contains("--chat-smoke-test")
     let behaviorTest = CommandLine.arguments.contains("--behavior-smoke-test")
     let invitationTest = CommandLine.arguments.contains("--invitation-smoke-test")
     let riceTest = CommandLine.arguments.contains("--rice-play-smoke-test")
     let routinesTest = CommandLine.arguments.contains("--routines-smoke-test")
-    let test = riceTest || routinesTest || behaviorTest || invitationTest || chatTest || CommandLine.arguments.contains("--smoke-test")
+    let hobbiesTest = CommandLine.arguments.contains("--pastime-smoke-test")
+    let focusTest = CommandLine.arguments.contains("--focus-smoke-test")
+    let test = focusTest || hobbiesTest || riceTest || routinesTest || behaviorTest || invitationTest || chatTest || CommandLine.arguments.contains("--smoke-test")
+    #endif
+    #if PILOT8
+    let dataFolder = Pilot8.folder
+    #else
+    let dataFolder = Companion.isPilotBuild ? "DafeiyuResearch-Pilot7" : "DafeiyuResearch"
+    #endif
     let folder = test ? fm.temporaryDirectory.appendingPathComponent("fish-smoke-" + UUID().uuidString)
                       : try fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-                              .appendingPathComponent("DafeiyuResearch")
+                              .appendingPathComponent(dataFolder)
+    #if PILOT8
+    if !test {
+        try fm.createDirectory(at:folder,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+        let fd = open(folder.appendingPathComponent(".pilot8.lock").path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { throw Journal.Failure() }
+        if flock(fd, LOCK_EX | LOCK_NB) != 0 { exit(0) } // held until process exit
+    }
+    #endif
     // A fixed late evening makes the automatic diary schedule test independent of wall time.
     let fixtureTime = Calendar.current.date(bySettingHour:23,minute:5,second:0,of:Date()) ?? Date()
     let journal = try Journal(folder: folder, clock:chatTest ? { fixtureTime } : Date.init)
@@ -29,14 +56,16 @@ do {
     let persona = try Persona(data: card, clips: Set(model.clips.keys))
     let character = try String(contentsOf:resources.appendingPathComponent("character.txt"), encoding:.utf8)
     let configuration = URLSessionConfiguration.ephemeral
+    #if !PILOT8
     if test { configuration.protocolClasses = [ChatFixture.self] }
+    #endif
     var fixturePop = 0
     var invitationTime = Date()
     let companion = Companion(pet:pet, journal:journal, persona:persona, character:character,
                               chatStore:ChatSettingsStore(temporary:test), transport:configuration, scheduleStrolls:!test,
                               meals:MealRoutine(defaults:test ? nil : .standard),
                               invitations:PlayInvitation(defaults:test ? nil : .standard,now:behaviorTest ? invitationTime.addingTimeInterval(-7201) : invitationTime),
-                              invitationClock:invitationTest ? { invitationTime } : Date.init,
+                              invitationClock:(invitationTest || focusTest) ? { invitationTime } : Date.init,
                               bubbleOutcome:{
                                   if routinesTest {
                                       defer { fixturePop += 1 }
@@ -46,7 +75,12 @@ do {
                               })
     app.delegate = companion
     companion.launch()
-    if !test && CommandLine.arguments.contains("--review-last-play") {
+    #if PILOT8
+    if !test && journal.mode == .off {
+        DispatchQueue.main.async { companion.consentPilot() }
+    }
+    #endif
+    if !test && journal.pilotDashboardAllowed && CommandLine.arguments.contains("--review-last-play") {
         // The same one-shot action used by the Life page; the pet owns the credential and transport.
         DispatchQueue.main.async {
             let log = Logger(subsystem:"org.localresearch.dafeiyu",category:"PlayReview")
@@ -64,7 +98,18 @@ do {
             }
         }
     } else if !test && CommandLine.arguments.contains("--dashboard") { companion.showTimeline() }
-    if invitationTest {
+    #if !PILOT8
+    if focusTest {
+        Task { @MainActor in
+            do { try verifyFocus(companion) { invitationTime.addTimeInterval($0) }; app.terminate(nil) }
+            catch { print("Focus verification failed:",error.localizedDescription); exit(1) }
+        }
+    } else if hobbiesTest {
+        Task { @MainActor in
+            do { try await verifyPastimes(companion); app.terminate(nil) }
+            catch { print("Pastime verification failed:",error.localizedDescription); exit(1) }
+        }
+    } else if invitationTest {
         Task { @MainActor in
             do { try verifyInvitations(companion) { invitationTime.addTimeInterval($0) }; app.terminate(nil) }
             catch { print("Invitation verification failed:",error.localizedDescription); exit(1) }
@@ -86,7 +131,12 @@ do {
         }
     } else if chatTest {
         Task { @MainActor in
-            do { try await verifyChat(companion); try await verifyLifeIntegration(companion); app.terminate(nil) }
+            do {
+                try await verifyChat(companion)
+                try await verifyLifeIntegration(companion)
+                try await verifyPilotRecovery(companion)
+                app.terminate(nil)
+            }
             catch { print("Chat verification failed:", error.localizedDescription); exit(1) }
         }
     } else if test {
@@ -96,63 +146,7 @@ do {
                       let view = pet.contentView, let panel = pet.panel else { throw Journal.Failure() }
                 let rect = pet.petRect()
                 guard let image = NSImage(contentsOf: pet.assetRoot.appendingPathComponent(model.frame)), image.isValid else { throw Journal.Failure() }
-                // Exercise complete trips using real render timers and the real visible frame.
-                let home = panel.frame.origin
-                var visitedGaits = Set<String>()
-                var directions = Set<Bool>()
-                for leg in 0..<3 {
-                    if leg == 2 { try companion.beginObservation() }
-                    if leg == 1 {
-                        // Exercise the brisk gait even with a fresh, calm persona.
-                        pet.apply(["kind":"play", "clip":"stroll_run", "loop":true])
-                        pet.apply(["kind":"walk", "clip":"stroll_run"])
-                    } else { companion.attemptStroll() }
-                    visitedGaits.insert(model.activeClipName)
-                    guard let gaits = manifest["moveClips"] as? [String:[String:Any]],
-                          let gait = gaits[model.activeClipName],
-                          let lead = gait["leadFrames"] as? Int,
-                          let cycle = gait["cycleFrames"] as? Int else { throw Journal.Failure() }
-                    let departure = panel.frame.origin
-                    var movingPoses = Set<Int>()
-                    var atRest: NSPoint?
-                    guard model.activeClipName != "idle" else { throw Journal.Failure() }
-                    guard let displaySize = panel.screen?.visibleFrame.size else { throw Journal.Failure() }
-                    let diagonal = hypot(Double(displaySize.width), Double(displaySize.height))
-                    let deadline = Date().addingTimeInterval(6 + diagonal / 32)
-                    while model.activeClipName != "idle" && Date() < deadline {
-                        RunLoop.current.run(until: Date().addingTimeInterval(0.04))
-                        guard let screen = panel.screen else { throw Journal.Failure() }
-                        if model.activeClipName != "idle" {
-                            if model.frameIndex < lead {
-                                guard panel.frame.origin == departure else { print("Slid during turn"); throw Journal.Failure() }
-                            } else if model.frameIndex < lead + cycle {
-                                if panel.frame.origin != departure { movingPoses.insert(model.frameIndex) }
-                            } else {
-                                if let atRest, panel.frame.origin != atRest { print("Slid after landing"); throw Journal.Failure() }
-                                atRest = panel.frame.origin
-                            }
-                        }
-                        let petArea = panel.convertToScreen(view.convert(pet.petRect(),to:nil))
-                        guard screen.visibleFrame.insetBy(dx:-1,dy:-1).contains(petArea) else {
-                            print("Roaming outside usable display"); throw Journal.Failure()
-                        }
-                    }
-                    directions.insert(panel.frame.minX > departure.x)
-                    guard model.activeClipName == "idle", movingPoses.count >= 4, atRest != nil else {
-                        print("Incomplete gait", movingPoses.count, atRest as Any); throw Journal.Failure()
-                    }
-                }
-                guard directions.count == 2, visitedGaits == ["stroll_walk","stroll_run"] else { throw Journal.Failure() }
-                guard hypot(panel.frame.minX-home.x,panel.frame.minY-home.y) < 2 else {
-                    print("Did not return home"); throw Journal.Failure()
-                }
-                companion.attemptStroll()
-                companion.toggleVisible()
-                let hiddenOrigin = panel.frame.origin
-                RunLoop.current.run(until:Date().addingTimeInterval(0.25))
-                guard !panel.isVisible, hiddenOrigin == panel.frame.origin, model.activeClipName == "idle" else { throw Journal.Failure() }
-                companion.toggleVisible()
-                print("PASS: two full 2D trips, return to anchor, hidden stop")
+                try verifyRoaming(companion)
                 let start = panel.frame.origin
                 companion.attemptStroll()
                 RunLoop.current.run(until: Date().addingTimeInterval(0.85))
@@ -210,8 +204,8 @@ do {
                     print("Missing events", required.subtracting(types)); throw Journal.Failure()
                 }
                 let completedRoutes = captured.filter { $0["event_type"] == "walkEnded" }
-                guard completedRoutes.count == 1,
-                      let route = captured.first(where: { $0["event_id"] == completedRoutes[0]["parent_event_id"] }),
+                guard completedRoutes.count == 3,
+                      let route = captured.first(where: { $0["event_id"] == completedRoutes.last?["parent_event_id"] }),
                       route["event_type"] == "walkStarted", route["event_payload"]?.contains("return") == true
                 else { print("Missing completed homeward route"); throw Journal.Failure() }
                 var ids = Set<String>()
@@ -241,6 +235,7 @@ do {
             } catch { print("GUI smoke failed"); exit(1) }
         }
     }
+    #endif
     withExtendedLifetime(companion) { app.run() }
 } catch {
     let alert = NSAlert()

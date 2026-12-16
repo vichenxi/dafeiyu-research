@@ -93,6 +93,12 @@ let invite = [
     row(12,"personaDecision",parent:11,["emotion":"disappointment","valence_before":"0.08","valence_after":"-0.03"])
 ]
 let replies = MomentProjector.project(invite)
+let neutralReplies = MomentProjector.project([
+    row(13,"playInvitationReply",["invitation_event":"e10","result":"later"]),
+    row(14,"playInvitationReply",["invitation_event":"e10","result":"chat"])
+])
+precondition(neutralReplies.map(\.title) == ["回应邀请，打开聊天","稍后再玩"])
+precondition(neutralReplies.allSatisfy { $0.emotion == nil && $0.valenceAfter == nil })
 precondition(replies.map(\.id) == ["e11","e10","e7","e3","e1"])
 precondition(replies[3].title.contains("邀请") && replies[3].behavior.contains("鼠标旁") && replies[3].speech == "样例戊：来玩纸风车吗？")
 precondition(replies[3].valenceBefore == 0.12 && replies[3].valenceAfter == 0.17)
@@ -100,6 +106,16 @@ precondition(replies[2].title.contains("婉拒") && replies[2].sourceIDs == ["e7
 precondition(replies[2].emotion == "失落" && replies[2].valenceBefore == 0.17 && replies[2].valenceAfter == -0.24)
 precondition(replies[1].title.contains("邀请") && !replies[1].behavior.contains("鼠标旁") && replies[1].speech == nil)
 precondition(replies[0].title.contains("未获回应") && replies[0].valenceBefore == 0.08 && replies[0].valenceAfter == -0.03)
+precondition(replies[3].invitationStatus == "已展示气泡" && replies[1].invitationStatus == "未确认展示")
+let interruptedOffers = MomentProjector.project([
+    row(1,"behaviorTriggered",["reason":"invitation_due","clip":"dependency"]),
+    row(2,"personaDecision",parent:1,["input":"dependency"]),
+    row(3,"playInvitationShown",parent:2,["surface":"badge"]),
+    row(4,"playInvitationReply",["result":"interrupted","invitation_event":"e2","reason":"hidden"]),
+    row(5,"playInvitationReply",["result":"not_shown","reason":"unavailable"])
+])
+precondition(interruptedOffers.compactMap(\.invitationStatus) == ["未确认展示","中断","已展示回应按钮"])
+precondition(interruptedOffers[1].behavior.contains("收起") && interruptedOffers[1].valenceAfter == nil)
 
 let accepted = MomentProjector.project([
     row(1,"playStarted",["invitation":"accepted","valence_before":"0.08","valence_after":"0.18"]),
@@ -123,3 +139,41 @@ for (reason,emotion,label,title,before,after,clip) in [
     if reason == "drag_distress" { precondition(cards[0].behavior.contains("吓得抖了一下")) }
 }
 print("PASS: invitations, replies, contextual drags, linked games and reflections, recorded ALMA, speech, privacy and legacy events")
+
+for (gesture, title) in [("circle_play","一起转圈飞行"),("corner_pull","被拉到角落"),("reposition","挪个位置")] {
+    let batch = [row(1,"drag"),row(2,"dragRelease",parent:1,["gesture":gesture,"circles":"2"])]
+    let result = MomentProjector.project(batch)
+    precondition(result.count == 1 && result.first?.title == title)
+    if gesture == "circle_play" { precondition(result.first?.behavior.contains("2 圈") == true) }
+}
+print("PASS: distinguish circle play, corner pull and reposition in the timeline")
+
+// Repeated legs of one excursion should remain one readable, searchable story.
+let roamingStart = [row(1,"stroll"), row(2,"personaDecision",parent:1,["emotion":"joy"])]
+func leg(_ seq:Int, _ route:String, mode:String, completed:Bool = false, interrupted:Bool = false, more:Bool = false) -> [Row] {
+    var result = [row(seq,"walkStarted",parent:2,["mode":mode,"route":route])]
+    if completed || interrupted {
+        result.append(row(seq+1,interrupted ? "walkInterrupted" : "walkEnded",parent:seq,
+                          ["mode":mode,"route":route,"continues":more ? "yes" : "no"]))
+    }
+    return result
+}
+let ordinary = MomentProjector.project(roamingStart+leg(3,"bottom",mode:"bottom",completed:true))
+precondition(ordinary.count == 1 && ordinary[0].title.contains("沿屏幕下沿") && ordinary[0].behavior.contains("走完"))
+let settling = MomentProjector.project(roamingStart+leg(3,"settle",mode:"bottom",completed:true))
+precondition(settling[0].behavior.contains("走到了屏幕下沿"))
+let running = roamingStart+leg(3,"explore",mode:"excursion",completed:true,more:true)
+let moving = MomentProjector.project(running)
+precondition(moving[0].title.contains("全屏") && !moving[0].behavior.contains("回到了"))
+let returning = MomentProjector.project(running+leg(5,"return",mode:"excursion"))
+precondition(returning[0].behavior.contains("正往") && !returning[0].behavior.contains("回到了"))
+let interrupted = MomentProjector.project(running+leg(5,"return",mode:"excursion",interrupted:true))
+precondition(interrupted[0].behavior.contains("途中停") && !interrupted[0].behavior.contains("回到了"))
+let arrived = MomentProjector.project(running+leg(5,"return",mode:"excursion",completed:true))
+precondition(arrived.count == 1 && arrived[0].behavior.contains("回到了屏幕下沿") && arrived[0].emotion == "喜悦")
+precondition(arrived[0].sourceIDs.count == 6)
+let oldReturn = MomentProjector.project(roamingStart+[row(3,"walkStarted",parent:2,["route":"return"]),row(4,"walkEnded",parent:3)])
+precondition(!oldReturn[0].behavior.contains("下沿") && oldReturn[0].title == "在桌面散步")
+let noMovement = MomentProjector.project(roamingStart+[row(3,"walkSkipped",parent:2,["mode":"excursion","route":"return"])])
+precondition(noMovement[0].behavior.contains("没迈开步"))
+print("PASS: horizontal walks, settling, single multi-leg excursion including interruption and return, legacy history")

@@ -100,6 +100,8 @@ final class PetController: NSObject {
     var overlayMessage = ""
     var overlayDetail = ""
     var overlayDeadlineMs: Int?
+    // Replacements can have identical text. A press must belong to one utterance.
+    private(set) var speechToken: UUID?
     var task = ""
     var tasks: [[String: Any]] = []
 
@@ -135,6 +137,7 @@ final class PetController: NSObject {
     private var lastDragSample: (x: CGFloat, time: CFTimeInterval)?
     /// Recent drag positions, for the release speed.
     private var dragSamples: [PetMotion.Sample] = []
+    private var dragPath: PetDragPath?
     /// A thrown pet flies on after release; the drop is reported where it lands.
     private var fling: PetMotion.Fling?
     /// When the last click squash started.
@@ -432,11 +435,24 @@ final class PetController: NSObject {
 
     func bubbleRect() -> NSRect {
         let viewSize = contentView?.bounds.size ?? windowSize()
-        let size = bubbleSize()
+        var size = bubbleSize()
         let pet = petRect()
         let margin: CGFloat = 14
-        let minX = margin
-        let maxX = max(minX, viewSize.width - size.width - margin)
+        var minX = margin, endX = viewSize.width - margin
+        if standalone, let panel, let line = currentCard(), size.width > 0 {
+            // A fish parked in a corner can be partly outside the display.
+            // Keep the reply affordance in the visible part of this panel.
+            let bounds = panel.frame.intersection(currentScreenFrame())
+            if !bounds.isNull && bounds.width > 90 {
+                minX = max(minX, bounds.minX - panel.frame.minX + 5)
+                endX = min(endX, bounds.maxX - panel.frame.minX - 5)
+                size.width = min(size.width, endX-minX)
+            }
+            if !line.detail.isEmpty && textWidth(line.title,font:bubbleTitleFont) > size.width - 32*bubbleScale {
+                size.height = ceil(78*bubbleScale) + footerHeight
+            }
+        }
+        let maxX = max(minX, endX - size.width)
         let cardX = min(max(pet.midX - size.width / 2, minX), maxX)
         // Sit right above the head: the tail tip lands just inside the
         // frame's transparent headroom instead of floating far above it.
@@ -448,8 +464,23 @@ final class PetController: NSObject {
             let overflow = panel.frame.maxY - currentScreenFrame().maxY
             if overflow > 0 { cardY = max(cardY, overflow + 7) }
         }
-        return NSRect(x: cardX, y: cardY, width: size.width, height: size.height)
+        let card = NSRect(x: cardX, y: cardY, width: size.width, height: size.height)
+        #if PILOT8
+        return PetGeometry.containedBubble(card, tail: Self.bubbleTail.height * bubbleScale, in: visiblePetBounds)
+        #else
+        return card
+        #endif
     }
+
+    #if PILOT8
+    // Use the display containing the pet, not the one with most transparent
+    // panel area. A neighbouring screen must not receive an overlay or a hit.
+    var visiblePetBounds: NSRect {
+        guard let view = contentView, let panel else { return .null }
+        let geometry = panel.convertFromScreen(currentScreenFrame())
+        return view.bounds.intersection(view.convert(geometry, from: nil))
+    }
+    #endif
 
     private func screenContaining(_ point: NSPoint) -> NSScreen? {
         NSScreen.screens.first { $0.frame.contains(point) }
@@ -467,7 +498,12 @@ final class PetController: NSObject {
         let geometry = screenContaining(NSPoint(x: x + petWidth / 2, y: y + petHeight / 2))?.visibleFrame
             ?? panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
             ?? NSRect(origin: .zero, size: size)
+        #if PILOT8
+        let position = PetGeometry.containedOrigin(NSPoint(x: x, y: y),
+                                                   size: NSSize(width: petWidth, height: petHeight), in: geometry)
+        #else
         let position = PetGeometry.clamp(NSPoint(x: x, y: y), petSize: NSSize(width: petWidth, height: petHeight), screen: geometry)
+        #endif
         let minX = geometry.minX - (size.width - petWidth * 0.35)
         let maxX = geometry.maxX - petWidth * 0.35
         let centerOffsetX = (size.width - petWidth) / 2
@@ -496,7 +532,7 @@ final class PetController: NSObject {
             moveToPet(CGFloat(pet.x), CGFloat(pet.y))
         } else {
             let geometry = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1512, height: 982)
-            moveToPet(geometry.maxX - petWidth - 24, geometry.minY + 24)
+            moveToPet(geometry.maxX - petWidth - 24, geometry.minY + (standalone ? 0 : 24))
         }
         saveLayout()
     }
@@ -577,12 +613,15 @@ final class PetController: NSObject {
     }
 
     @objc private func screenParametersChanged() {
+        cancelPickup()
         if standalone {
             if riceBowl != nil { report("input", ["type":"rice-display-changed"]) }
             if stopRoaming() { report("input", ["type":"display-route-reset"]) }
-            resetRoamHome()
         }
         moveToPet(petX, petY)
+        #if PILOT8
+        saveLayout()
+        #endif
     }
 
     // MARK: - Timers
@@ -607,7 +646,7 @@ final class PetController: NSObject {
             self?.tick()
         }
         animTimer = timer
-        RunLoop.main.add(timer, forMode:riceBowl == nil ? .default : .common)
+        RunLoop.main.add(timer, forMode:standalone || riceBowl != nil ? .common : .default)
     }
 
     private func startTimers() {
@@ -642,9 +681,13 @@ final class PetController: NSObject {
     }
 
     func isInteractive(at viewPoint: NSPoint) -> Bool {
+        #if PILOT8
+        guard visiblePetBounds.contains(viewPoint) else { return false }
+        #endif
         let bubble = bubbleVisible() ? bubbleRect() : nil
         let pet = petRect()
         guard standalone else { return PetGeometry.isInteractive(viewPoint, pet: pet, bubble: bubble) }
+        if contentView?.invitationTarget(at:viewPoint) == true { return true }
         if bubble?.contains(viewPoint) == true { return true }
         guard abs(viewPoint.x - pet.midX) <= maxClipWidth * scale * pixelScale / 2,
               viewPoint.y >= pet.minY, viewPoint.y < pet.maxY,
@@ -747,6 +790,7 @@ final class PetController: NSObject {
 
     private func landFling() {
         fling = nil
+        if standalone { moveToPet(petX,petY) }
         reportDrop()
         saveLayout()
         updateClickThrough()
@@ -947,6 +991,63 @@ final class PetController: NSObject {
         else { report("input", ["type":"press","region":"sleep_bubble"]) }
     }
 
+    // Opt-in tap/slide/tap. Only this panel receives keys, and only while
+    // carrying. No global key monitor, event tap or accessibility permission.
+    var tapPickupEnabled = false
+    private var pickupOrigin: NSPoint?
+    private var pickupTimer: Timer?
+    private var pickupStarted: TimeInterval = 0
+    var carrying: Bool { pickupOrigin != nil }
+
+    func pickUp(at cursor: NSPoint = NSEvent.mouseLocation) {
+        guard standalone, !dragging, let panel, panel.isVisible else { return }
+        catchFling()
+        beginPress()
+        pickupOrigin = NSPoint(x:petX,y:petY)
+        pickupStarted = CACurrentMediaTime()
+        // Ignore travel from the menu to the pointer. Only the following
+        // deliberate slide is eligible to become a circle or a corner pull.
+        moveToPet(cursor.x-petWidth/2,cursor.y-petHeight/2)
+        beginDrag()
+        panel.makeKey()
+        panel.makeFirstResponder(contentView)
+        let timer = Timer(timeInterval:1.0/60,repeats:true) { [weak self] _ in
+            guard let self else { return }
+            if CACurrentMediaTime()-self.pickupStarted > 60 || self.panel?.isVisible != true {
+                self.cancelPickup()
+            } else { self.slidePickup(to:NSEvent.mouseLocation) }
+        }
+        pickupTimer = timer
+        RunLoop.main.add(timer,forMode:.common)
+    }
+    func slidePickup(to cursor:NSPoint) {
+        guard carrying, dragging, let panel else { return }
+        let delta = NSPoint(x:cursor.x-petX-petWidth/2,y:cursor.y-petY-petHeight/2)
+        if abs(delta.x)+abs(delta.y) < 0.5 { return }
+        updateDrag(to: NSPoint(x:panel.frame.minX+delta.x,y:panel.frame.minY+delta.y))
+    }
+    private func releasePickup() {
+        pickupTimer?.invalidate()
+        pickupTimer = nil
+        pickupOrigin = nil
+        if panel?.isKeyWindow == true { panel?.resignKey() }
+    }
+    func placePickup(at cursor:NSPoint = NSEvent.mouseLocation) {
+        guard carrying else { return }
+        slidePickup(to:cursor)
+        releasePickup()
+        endDrag()
+    }
+    func cancelPickup() {
+        guard let start = pickupOrigin else { return }
+        releasePickup()
+        dragging = false
+        lastDragSample = nil
+        dragPath = nil
+        dragSamples = []
+        moveToPet(start.x,start.y)
+        report("input",["type":"drag-cancel"])
+    }
     func beginDrag() {
         guard !dragging else { return }
         nosePress = .ordinary
@@ -966,17 +1067,30 @@ final class PetController: NSObject {
         dragSpeed = 0
         lastDragSample = nil
         dragSamples = []
+        if standalone { dragPath = PetDragPath(start: CGPoint(x: petX + petWidth / 2, y: petY + petHeight / 2)) }
         report("input", ["type": "drag-start"])
         contentView?.needsDisplay = true
     }
 
-    func updateDrag() {
+    func updateDrag(to proposedOrigin: NSPoint? = nil) {
         guard let panel = panel else { return }
         let viewSize = contentView?.bounds.size ?? windowSize()
+        #if PILOT8
+        // Constrain both cursor and tap-to-carry movement *before* moving the
+        // panel. Only the displayed path counts towards a circle or pull.
+        let origin = proposedOrigin ?? panel.frame.origin
+        moveToPet(origin.x + dragPetOffsetX, origin.y + viewSize.height - dragPetOffsetY - petHeight)
+        #else
+        if let proposedOrigin { panel.setFrameOrigin(proposedOrigin) }
         // Re-anchor the pet to the window's current origin using the offsets
         // captured at drag start, so the character and the bubble move as one.
         petX = panel.frame.origin.x + dragPetOffsetX
         petY = panel.frame.origin.y + (viewSize.height - dragPetOffsetY - petHeight)
+        #endif
+        dragPath?.visit(CGPoint(x: petX + petWidth / 2, y: petY + petHeight / 2))
+        if model.activeClipName == "dragging", dragPath?.isBanking == true {
+            report("input",["type":"drag-flight"])
+        }
         let now = CACurrentMediaTime()
         if let sample = lastDragSample, now > sample.time {
             let speed = (petX - sample.x) / CGFloat(now - sample.time)
@@ -991,7 +1105,6 @@ final class PetController: NSObject {
 
     func endDrag() {
         guard dragging else { return }
-        resetRoamHome()
         let cap = PetMotion.throwStrengthCaps[throwStrength] ?? PetMotion.flingMaxSpeed
         let fired = aiming
         let velocity = fired
@@ -1005,6 +1118,7 @@ final class PetController: NSObject {
         fadeFromFrame = nil
         dragging = false
         lastDragSample = nil
+        defer { dragPath = nil }
         // A pet dragged off a dock was living in the taller docked window;
         // restore the normal frame around the same screen anchor before the
         // drop is measured.
@@ -1022,6 +1136,7 @@ final class PetController: NSObject {
             contentView?.needsDisplay = true
             return
         }
+        if standalone { moveToPet(petX,petY) }
         reportDrop()
         saveLayout()
         updateClickThrough()
@@ -1032,6 +1147,11 @@ final class PetController: NSObject {
     private func reportDrop() {
         var drop: [String: Any] = ["type": "drag-end"]
         let pet = NSRect(x: petX, y: petY, width: petWidth, height: petHeight)
+        if let result = dragPath?.finish(pet: pet, screen: currentScreenFrame()) {
+            drop["gesture"] = result.gesture.rawValue
+            drop["circles"] = result.circles
+            drop["longMove"] = result.longMove
+        }
         if let edge = PetGeometry.dockEdge(pet: pet, screen: currentScreenBounds(), outerEdges: currentOuterEdges()) {
             drop["edge"] = edge
         }
@@ -1074,7 +1194,7 @@ final class PetController: NSObject {
         guard !text.isEmpty, !dragging else { return }
         guard message["urgent"] as? Bool == true || statusState == "IDLE" else { return }
         let ttl = max(1500, min(15000, (message["ttlMs"] as? Int) ?? 6000))
-        showOverlay(text, statusDetail, statusState, ttl)
+        showOverlay(text, (message["detail"] as? String) ?? statusDetail, statusState, ttl)
         resizeAndReposition()
         contentView?.needsDisplay = true
     }
@@ -1331,7 +1451,7 @@ final class PetController: NSObject {
         case "play":
             play(message)
         case "walk":
-            startWalk(message["clip"] as? String, visitPointer: message["visitPointer"] as? Bool == true)
+            startWalk(message["clip"] as? String, excursionSeconds: Self.doubleValue(message["excursionSeconds"]))
         case "dock":
             setDock(message["edge"] as? String, engaged: message["engaged"] as? Bool == true)
         case "balance":
@@ -1595,99 +1715,81 @@ final class PetController: NSObject {
     }
 
     private var walk: Walk?
-    private var roamHome: CGPoint?
-    private var roamLeg = 0
+    // The whole outing belongs to a single walk. There are no detached timers
+    // to restart motion after a drag, sleep, a display change or a menu action.
+    private var desktopRoam: DesktopRoam?
+    var continueExcursion: (() -> Bool)?
+    var roamClock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    var excursionActive: Bool { desktopRoam?.deadline != nil }
+    var roamingMode: String { excursionActive ? (walk?.route == "return" ? "return" : "excursion") : "bottom" }
+    var excursionRemainingSeconds: Int {
+        guard let end = desktopRoam?.deadline else { return 0 }
+        return max(0, Int(ceil(end - roamClock())))
+    }
     @discardableResult
     func stopRoaming() -> Bool {
         guard walk != nil else { return false }
         endWalk(report: false)
         return true
     }
-    private func resetRoamHome() {
-        roamHome = nil
-        roamLeg = 0
+    /// A focus change may arrive in midair. Finish with the existing landing
+    /// gait from the present position instead of freezing over another window.
+    @discardableResult
+    func returnExcursionToFloor() -> Bool {
+        guard let trip = desktopRoam, trip.deadline != nil, let current = walk else { return false }
+        if current.route == "return" { return true }
+        guard let home = trip.next(from:CGPoint(x:petX,y:petY),after:.explore,
+                                   now:roamClock(),keepExploring:false) else {
+            endWalk(report:true)
+            return true
+        }
+        report("input",["type":"walk-interrupted","route":current.route,"continues":true])
+        setDesktopLeg(home,clip:current.clip)
+        return true
     }
     private var facingRight = false
     /// Share of the frame width the whale's body takes up; walks keep the
     /// body, not the transparent frame, inside the screen.
     private static let walkBodyShare: CGFloat = 0.52
 
-    private func desktopDestination(from origin: CGPoint, home: CGPoint, screen: CGRect, returning: Bool) -> CGPoint {
-        let spanX = max(0, screen.width - petWidth)
-        let spanY = max(0, screen.height - petHeight)
-        let clampY = { (y: CGFloat) in min(screen.minY + spanY, max(screen.minY, y)) }
-        if returning {
-            return CGPoint(x: min(screen.minX + spanX, max(screen.minX, home.x)), y: clampY(home.y))
-        }
-        let diagonal = hypot(spanX, spanY)
-        let candidates = (0..<6).map { _ in
-            CGPoint(x: screen.minX + CGFloat.random(in: 0...spanX),
-                    y: screen.minY + CGFloat.random(in: 0...spanY))
-        }
-        func distinct(_ point: CGPoint) -> Bool {
-            hypot(point.x - origin.x, point.y - origin.y) >= 0.20 * diagonal &&
-                (roamLeg == 0 || hypot(point.x - home.x, point.y - home.y) >= 0.14 * diagonal)
-        }
-        let away = candidates.filter(distinct)
-        // Prefer a shallow diagonal for the side-on art. All parts of a tall
-        // or narrow display remain reachable when a route needs more rise.
-        if let target = away.first(where: { abs($0.y - origin.y) <= 0.70 * abs($0.x - origin.x) }) {
-            return target
-        }
-        if let target = away.first { return target }
-        // The random samples all fell near the departure or home.
-        let corners = [screen.minX, screen.minX + spanX].flatMap { x in
-            [screen.minY, screen.minY + spanY].map { CGPoint(x: x, y: $0) }
-        }
-        return corners.first(where: distinct) ?? origin
+    private func setDesktopLeg(_ leg: DesktopRoam.Leg, clip: String) {
+        let dx = leg.target.x - petX
+        walk = Walk(clip:clip, gait:leg.gait, route:leg.route.rawValue,
+                    startY:petY, rise:leg.target.y-petY, startX:petX, distance:dx,
+                    loops:leg.gait.strides, curve:[], durationMs:leg.gait.durationMs)
+        if abs(dx) > 1 { facingRight = dx > 0 }
+        contentView?.needsDisplay = true
     }
 
     /// Walk across the desktop while `clip` loops; say when done.
-    private func startWalk(_ clip: String?, visitPointer: Bool = false) {
+    private func startWalk(_ clip: String?, excursionSeconds: Double? = nil) {
         let moves = manifest["moveClips"] as? [String: Any]
-        guard let clip = clip, let source = moves?[clip] as? [String: Any], let frames = model.clips[clip],
+        guard let clip = clip, let source = moves?[clip] as? [String: Any], let frames = model.styledClip(clip),
               !noMove, !reducedMotion, !dragging, fling == nil, dockEdge == nil else {
             report("input", ["type": standalone ? "walk-skipped" : "walk-end"])
             return
         }
         let screen = currentScreenFrame()
         if standalone {
-            let origin = CGPoint(x: petX, y: petY)
-            let home = roamHome ?? origin
-            roamHome = home
-            let returning = roamLeg == 2
-            var target = desktopDestination(from: origin, home: home, screen: screen, returning: returning)
-            var route = returning ? "return" : "explore"
-            if visitPointer && !returning {
-                let cursor = NSEvent.mouseLocation
-                let center = CGPoint(x:petX + petWidth/2,y:petY + petHeight/2)
-                if screen.contains(cursor), hypot(cursor.x-center.x,cursor.y-center.y) > 95 {
-                    let offset: CGFloat = center.x < cursor.x ? -42 : 42
-                    target.x = min(max(screen.minX,cursor.x+offset-petWidth/2),max(screen.minX,screen.maxX-petWidth))
-                    target.y = min(max(screen.minY,cursor.y-petHeight/2),max(screen.minY,screen.maxY-petHeight))
-                    route = "visit"
-                }
-            }
-            let dx = target.x - origin.x
-            let dy = target.y - origin.y
-            let distance = hypot(dx, dy)
-            guard distance > 1,
-                  let lead = source["leadFrames"] as? Int, let cycle = source["cycleFrames"] as? Int,
+            guard let lead = source["leadFrames"] as? Int, let cycle = source["cycleFrames"] as? Int,
                   lead >= 0, cycle > 0, lead + cycle < frames.frames.count,
                   let stride = Self.doubleValue(source["stride"]), stride > 0 else {
-                if returning { roamLeg = 0 }
-                report("input", ["type":"walk-skipped"])
+                report("input",["type":"walk-skipped"])
                 return
             }
-            let strideLength = CGFloat(stride) * scale * pixelScale
-            let count = max(1, Int((distance / strideLength).rounded()))
-            let gait = PetMotion.DesktopGait(lead: lead, cycle: cycle, frameCount: frames.frames.count,
-                                             frameMs: frames.frameMs, strides: count)
-            walk = Walk(clip: clip, gait: gait, route: route,
-                        startY: petY, rise: dy, startX: petX, distance: dx,
-                        loops: count, curve: [], durationMs: gait.durationMs)
-            if abs(dx) > 1 { facingRight = dx > 0 }
-            contentView?.needsDisplay = true
+            let gait = PetMotion.DesktopGait(lead:lead,cycle:cycle,frameCount:frames.frames.count,
+                                             frameMs:frames.frameMs,strides:1)
+            let now = roamClock()
+            let until = excursionSeconds.map { now + min(285,max(255,$0)) }
+            let trip = DesktopRoam(screen:screen,size:CGSize(width:petWidth,height:petHeight),
+                                   stride:CGFloat(stride)*scale*pixelScale,gait:gait,
+                                   playback:playbackSpeed,deadline:until)
+            guard let first = trip.next(from:CGPoint(x:petX,y:petY),after:nil,now:now,keepExploring:true) else {
+                report("input",["type":"walk-skipped"])
+                return
+            }
+            desktopRoam = trip
+            setDesktopLeg(first,clip:clip)
             return
         }
         let plan = PetMotion.planWalk(
@@ -1736,19 +1838,26 @@ final class PetController: NSObject {
                                                  fraction: current.elapsedMs / max(1, current.durationMs))
             moveToPet(current.startX + current.distance * CGFloat(progress), petY)
         }
-        if current.elapsedMs >= current.durationMs { endWalk(report: true) }
+        if current.elapsedMs >= current.durationMs {
+            if let trip = desktopRoam,
+               let next = trip.next(from:CGPoint(x:petX,y:petY), after:DesktopRoam.Route(rawValue:current.route),
+                                    now:roamClock(),keepExploring:continueExcursion?() ?? true) {
+                report("input",["type":"walk-end","route":current.route,"continues":true])
+                setDesktopLeg(next,clip:current.clip)
+            } else { endWalk(report:true) }
+        }
         return true
     }
 
     /// Stop walking where the pet is; `report` tells the daemon it finished.
     private func endWalk(report finished: Bool) {
-        guard walk != nil else { return }
+        guard let current = walk else { return }
         walk = nil
-        if standalone && finished { roamLeg = (roamLeg + 1) % 3 }
+        desktopRoam = nil
         if !standalone { facingRight = false }
         saveLayout()
         contentView?.needsDisplay = true
-        if finished || standalone { report("input", ["type": finished ? "walk-end" : "walk-interrupted"]) }
+        if finished || standalone { report("input", ["type": finished ? "walk-end" : "walk-interrupted", "route":current.route]) }
     }
 
     /// 弹弓弹射 while aiming: where the pointer was when aiming began (the
@@ -1819,6 +1928,7 @@ final class PetController: NSObject {
     }
 
     private func showOverlay(_ message: String, _ detail: String, _ state: String, _ ttlMs: Int) {
+        speechToken = UUID()
         overlayMessage = message
         overlayDetail = detail.isEmpty ? statusDetail : detail
         overlayState = state
@@ -1828,6 +1938,7 @@ final class PetController: NSObject {
     func dismissCharacterLine() { clearOverlay(); contentView?.needsDisplay = true }
 
     private func clearOverlay() {
+        speechToken = nil
         onBubbleDraw = nil
         let acknowledge = onOverlayClear
         onOverlayClear = nil
@@ -1849,7 +1960,7 @@ final class PetController: NSObject {
         return nil
     }
 
-    private func bubbleVisible() -> Bool {
+    func bubbleVisible() -> Bool {
         if bubbleMode == "hidden" || dockEdge != nil { return false }
         if bubbleMode == "always" { return true }
         // Working, or something to say; an idle pet keeps quiet.
@@ -2045,8 +2156,9 @@ final class PetController: NSObject {
         } else if let content = bubbleContent() {
             let inset = 16 * s
             let textRect = rect.insetBy(dx: inset, dy: 0)
+            let extra: CGFloat = standalone && rect.height-footerHeight > 68*s ? 18*s : 0
             drawText(content.title,
-                     in: NSRect(x: textRect.minX, y: rect.minY + 12 * s, width: textRect.width, height: 20 * s),
+                     in: NSRect(x: textRect.minX, y: rect.minY + 12 * s, width: textRect.width, height: 20 * s + extra),
                      font: bubbleTitleFont, color: Self.bubbleText, alignment: .center)
             if panel?.isVisible == true {
                 let acknowledge = onBubbleDraw
@@ -2055,7 +2167,7 @@ final class PetController: NSObject {
             }
             if !content.detail.isEmpty {
                 drawText(content.detail,
-                         in: NSRect(x: textRect.minX, y: rect.minY + 36 * s, width: textRect.width, height: 16 * s),
+                         in: NSRect(x: textRect.minX, y: rect.minY + 36 * s + extra, width: textRect.width, height: 16 * s),
                          font: bubbleDetailFont, color: Self.bubbleSubtext, alignment: .center)
             }
         }

@@ -106,6 +106,27 @@ enum PetGeometry {
         )
     }
 
+    /// The pilot keeps the full sprite on a single usable screen. Clamp the
+    /// anchor, not the panel (its transparent headroom can cross an edge).
+    /// Center an oversized dimension on a very small secondary display.
+    static func containedOrigin(_ point: CGPoint, size: CGSize, in bounds: CGRect) -> CGPoint {
+        func fit(_ value: CGFloat, _ start: CGFloat, _ available: CGFloat) -> CGFloat {
+            guard available >= 0, value.isFinite else { return start + available / 2 }
+            return min(max(value, start), start + available)
+        }
+        return CGPoint(x: fit(point.x, bounds.minX, bounds.width - size.width),
+                       y: fit(point.y, bounds.minY, bounds.height - size.height))
+    }
+
+    /// Flipped view coordinates: the tail points towards increasing y.
+    /// Never present a clipped reply button as a visible invitation.
+    static func containedBubble(_ card: CGRect, tail: CGFloat, in visible: CGRect) -> CGRect {
+        guard !visible.isNull, visible.width >= card.width, visible.height >= card.height + tail,
+              card.width > 0, card.height > 0 else { return .zero }
+        let fullSize = CGSize(width: card.width, height: card.height + tail)
+        return CGRect(origin: containedOrigin(card.origin, size: fullSize, in: visible), size: card.size)
+    }
+
     /// Whether a point in the panel's view coordinates should receive mouse
     /// events. Everything else in the transparent window must pass clicks
     /// through to the application below (issue #92).

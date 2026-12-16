@@ -1,69 +1,6 @@
 import AppKit
 import WebKit
 
-/// Only installed by the isolated smoke-test entry point. Never contacts an external service.
-final class ChatFixture: URLProtocol {
-    static var turns: [[[String:String]]] = []
-    static var lifeTurns: [[[String:String]]] = []
-    static var requests = 0
-    private var delivery: DispatchWorkItem?
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func startLoading() {
-        let url = request.url!
-        var code = 200
-        var simulateTimeout = false
-        var result: [String:Any] = ["data":[["id":"deepseek-flash"]]]
-        if !["provider.invalid","api.deepseek.com"].contains(url.host ?? "") || request.value(forHTTPHeaderField:"Authorization") != "Bearer synthetic-key" { code = 401 }
-        if url.path.hasSuffix("/chat/completions") {
-            var body = request.httpBody ?? Data()
-            if body.isEmpty, let stream = request.httpBodyStream {
-                stream.open()
-                var bytes = [UInt8](repeating:0,count:4096)
-                while true { let n = stream.read(&bytes,maxLength:bytes.count); if n <= 0 { break }; body.append(contentsOf:bytes.prefix(n)) }
-                stream.close()
-            }
-            let json = (try? JSONSerialization.jsonObject(with:body)) as? [String:Any]
-            let messages = json?["messages"] as? [[String:String]] ?? []
-            let life = messages.first?["content"]?.hasPrefix("[\(LifeTickContext.promptVersion)]") == true
-            DispatchQueue.main.async {
-                if life { Self.lifeTurns.append(messages) } else { Self.turns.append(messages) }
-            }
-            if messages.last?["content"] == "fixture-error" { code = 429 }
-            var reply = "模拟回复：蓝色贝壳。"
-            if life {
-                let decision = LifeDecision(state:"试着哼一支小曲", thought:"刚想起一段旋律，趁现在哼两句。",
-                                            action:"轻轻晃着身子哼歌", emotion:"satisfaction", strength:0.42, clip:"hum")
-                reply = String(decoding:try! JSONEncoder().encode(decision), as:UTF8.self)
-                if json?["model"] as? String == "fixture-life-malformed" { reply = "{\"clip\":\"missing\"}" }
-                if json?["model"] as? String == "fixture-life-429" { code = 429 }
-                simulateTimeout = json?["model"] as? String == "fixture-life-timeout"
-            } else if json?["response_format"] != nil {
-                let facts = (messages.last?["content"] ?? "").components(separatedBy:"\n")
-                let body = try! JSONEncoder().encode(["lines":facts.map { "鱼记：" + $0 }])
-                reply = String(decoding:body,as:UTF8.self)
-            }
-            result = ["choices":[["message":["role":"assistant","content":reply]]]]
-        }
-        let response = HTTPURLResponse(url:url,statusCode:code,httpVersion:"HTTP/1.1",headerFields:["Content-Type":"application/json"])!
-        let bytes = try! JSONSerialization.data(withJSONObject:result)
-        DispatchQueue.main.async { Self.requests += 1 }
-        let item = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            if simulateTimeout {
-                self.client?.urlProtocol(self,didFailWithError:URLError(.timedOut))
-                return
-            }
-            self.client?.urlProtocol(self,didReceive:response,cacheStoragePolicy:.notAllowed)
-            self.client?.urlProtocol(self,didLoad:bytes)
-            self.client?.urlProtocolDidFinishLoading(self)
-        }
-        delivery = item
-        DispatchQueue.main.asyncAfter(deadline:.now()+0.18,execute:item)
-    }
-    override func stopLoading() { delivery?.cancel() }
-}
-
 @MainActor
 func verifyChat(_ companion: Companion) async throws {
     func check(_ value: Bool, _ reason: String) throws { if !value { print(reason); throw Journal.Failure() } }
@@ -112,13 +49,47 @@ func verifyChat(_ companion: Companion) async throws {
         try check(chain?["event_type"] == kind, "missing visible expression chain " + kind)
         chain = chain?["parent_event_id"].flatMap { byID[$0] }
     }
-    companion.openChat()
     let chat = companion.chat
+    let pet = companion.pet
+    guard let view = pet.contentView, let panel = view.window else { throw Journal.Failure() }
+    let bodyHits = try companion.journal.rows(only:[.touch,.pressBegan,.drag]).count
+    let requests = ChatFixture.requests
+    func clickLine(replacing:Bool) throws -> String {
+        companion.feed()
+        view.display()
+        guard let speech = pet.currentCard(), speech.detail == "点气泡聊天" else { throw Journal.Failure() }
+        let rect = pet.bubbleRect()
+        let pt = NSPoint(x:rect.midX,y:rect.midY)
+        try check(pet.isInteractive(at:pt),"Speech was click-through")
+        for type:NSEvent.EventType in [.leftMouseDown,.leftMouseUp] {
+            guard let e = NSEvent.mouseEvent(with:type,location:view.convert(pt,to:nil),modifierFlags:[],
+                timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:panel.windowNumber,
+                context:nil,eventNumber:1,clickCount:1,pressure:1) else { throw Journal.Failure() }
+            if type == .leftMouseDown {
+                view.mouseDown(with:e)
+                if replacing { companion.feed() }
+            } else { view.mouseUp(with:e) }
+        }
+        return speech.title
+    }
+    _ = try clickLine(replacing:true)
+    try check(companion.chatPanel == nil && chat.quote == nil,"A replaced bubble accepted an old press")
+    pet.tapPickupEnabled = true
+    let tapped = try clickLine(replacing:false)
+    pet.tapPickupEnabled = false
+    try check(companion.chatPanel?.window.isVisible == true && chat.quote?.text == tapped && pet.currentCard() == nil &&
+              chat.lines.isEmpty && chat.draft.isEmpty && !chat.waiting && ChatFixture.requests == requests &&
+              !pet.carrying && (try companion.journal.rows(only:[.touch,.pressBegan,.drag])).count == bodyHits,
+              "Speech click did not open a local-only quoted reply")
     chat.draft = "synthetic-private-turn"
     chat.send()
     chat.send()
     try await wait { !chat.waiting }
     try check(chat.lines.count == 2 && ChatFixture.turns.count == 1,"first reply")
+    let submitted = ChatFixture.turns[0]
+    try check(chat.quote == nil && chat.lines.first?.replyingTo == tapped && submitted.count == 2 &&
+              submitted.first?["content"]?.contains(tapped) == true && submitted.last?["content"] == "synthetic-private-turn",
+              "Selected speech was lost or submitted as a fake user turn")
     try await wait { (try? companion.journal.rows(types:[]).contains { $0["event_type"] == "chatDisplayed" }) == true }
     chat.draft = "还记得吗"
     chat.send()
@@ -127,6 +98,8 @@ func verifyChat(_ companion: Companion) async throws {
     try check(history.count == 4 && history[0]["content"]?.contains("鲸鱼娘") == true &&
               history[0]["content"]?.contains("模拟心境") == true &&
               history[1]["content"] == "synthetic-private-turn" && history[2]["role"] == "assistant","persona/history")
+    try check(!history.contains { $0["content"]?.contains(tapped) == true },"Stale speech in later request")
+    print("PASS: speech click opened a quoted reply, isolated pickup, no automatic send, one approved turn")
     chat.draft = "fixture-error"
     chat.send()
     try await wait { !chat.waiting }

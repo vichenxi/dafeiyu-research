@@ -1,6 +1,8 @@
 import Foundation
 
 private struct ProbeLifeStatus: Decodable {
+    struct Health: Decodable { let code, recoveredFrom: String; let ms, http: Int }
+    let health: [String:Health]
     let lifeRemoteEnabled: Bool
     let lifeBusy: Bool
     let lifeDecision: [String:String]
@@ -80,6 +82,15 @@ func verifyLifeIntegration(_ companion: Companion) async throws {
     companion.pause() // Resume the synthetic study after verifyChat.
     try await configure("deepseek-flash")
     try check(try await !status().lifeRemoteEnabled,"Configuring chat unexpectedly enabled model ticks")
+    let preflight = try records().count
+    for kind in ["chat","life","diary"] {
+        try await request("api/settings/test-" + kind,post:[:])
+    }
+    let checked = try await status()
+    try check(["probe","probeChat","probeDiary"].allSatisfy { checked.health[$0]?.code == "ok" && checked.health[$0]?.http == 200 }
+              && ["chat","life","diary"].allSatisfy { checked.health[$0] == nil } && !checked.lifeRemoteEnabled,
+              "Synthetic diagnostic leaked into the live decision source")
+    try check(try records().count == preflight, "Diagnostic wrote a research event")
     let requestsBeforeLocal = ChatFixture.lifeTurns.count
     let beforeLocal = try records().count
     companion.heartbeat(forceLife:true)
@@ -104,6 +115,8 @@ func verifyLifeIntegration(_ companion: Companion) async throws {
     let live = try await status()
     try check(!live.lifeBusy && live.lifeRemoteEnabled && live.lifeDecision["thought"] == decision["thought"],
               "Latest model result missing from status")
+    try check(live.health["life"]?.code == "ok" && decision["http_status"] == "200" &&
+              decision["request_result"] == "ok", "Missing provider response diagnostics")
     let firstPrompt = try prompt()
     try check((firstPrompt["interactions"] as? [String:Int])?["feed"] == 1
               && ((firstPrompt["emotions"] as? [String:Double])?["satisfaction"] ?? 0) > 0,
@@ -160,8 +173,48 @@ func verifyLifeIntegration(_ companion: Companion) async throws {
     let beforeFallback = try records().count
     companion.heartbeat(forceLife:true)
     let fallback = try fields(await nextRow(after:beforeFallback,source:"fallback"))
+    let recovered = try await status()
+    try check(fallback["request_result"] == "life_format" && fallback["http_status"] == "200" &&
+              recovered.health["life"]?.code == "life_format", "Invalid reply was mistaken for disconnection")
     try check(required.allSatisfy { !(fallback[$0] ?? "").isEmpty },"Incomplete local fallback")
-    try await request("api/life/disable",post:[:])
+    // An offline request falls back immediately. Advancing only the local
+    // clock must recover automatically without resending the old cue counts.
+    try await configure("fixture-reconnect")
+    let daytime = Calendar.current.nextDate(after:Date(),matching:DateComponents(hour:11),matchingPolicy:.nextTime)!
+    let beforeDrop = try records().count
+    companion.feed()
+    companion.heartbeat(at:daytime,forceLife:true)
+    let dropped = try fields(await nextRow(after:beforeDrop,source:"fallback"))
+    let retry = Date(timeIntervalSince1970:Double(dropped["next_at"] ?? "") ?? 0)
+    try check(dropped["request_result"] == "network" && (110...121).contains(retry.timeIntervalSinceNow),
+              "Dropped connection wasn't given an early retry")
+    let turns = ChatFixture.lifeTurns.count
+    companion.heartbeat(at:retry.addingTimeInterval(-1))
+    try check(!(try await status()).lifeBusy && ChatFixture.lifeTurns.count == turns,"Connection retry ran early")
+    companion.heartbeat(at:retry.addingTimeInterval(1))
+    _ = try await nextRow(after:beforeDrop+1,source:"model")
+    let afterRetry = try await status()
+    try check(afterRetry.health["life"]?.recoveredFrom == "network" && ChatFixture.lifeTurns.count == turns+1,
+              "No visible recovery or duplicate requests")
+    try check((try prompt()["interactions"] as? [String:Int])?["feed"] == nil,"Stale cue counts replayed")
+
+    try await configure("fixture-life-401")
+    let beforeDenied = try records().count
+    companion.heartbeat(forceLife:true)
+    let denied = try fields(await nextRow(after:beforeDenied,source:"fallback"))
+    let due = Date(timeIntervalSince1970:Double(denied["next_at"] ?? "") ?? 0)
+    let deniedTurns = ChatFixture.lifeTurns.count
+    companion.heartbeat(at:due.addingTimeInterval(1))
+    let skipped = try fields(await nextRow(after:beforeDenied+1,source:"fallback"))
+    try check(skipped["request_skipped"] == "unauthorized" && skipped["http_status"] == nil
+              && ChatFixture.lifeTurns.count == deniedTurns,"Repeated or misreported rejected authorization")
+    try await configure("deepseek-flash")
+    companion.heartbeat(forceLife:true)
+    _ = try await nextRow(after:beforeDenied+2,source:"model")
+    try await request("api/diary/enable",post:[:])
     try await request("api/settings/remove",post:[:])
+    try check(try journal.lifeDestination() == nil && journal.diaryDestination() == nil,
+              "Removing a provider left a previous background grant active")
+    print("PASS: synthetic chat, life and diary probes, dropped connection, scheduled retry, 401 hold and grant removal")
     print("PASS: life API consent, manual model tick, database/timeline/behavior correlation, ALMA feed appraisal, continuity, pause/revocation and fallback")
 }

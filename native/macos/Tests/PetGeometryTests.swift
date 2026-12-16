@@ -3,6 +3,54 @@ import XCTest
 @testable import BigFishCore
 
 final class PetGeometryTests: XCTestCase {
+    func testPilotContainsEntirePetAcrossDisplayEdgesAndRestoresAfterDisconnect() {
+        // Includes negative coordinates, a side Dock, a menu bar and a
+        // vertical secondary display. A saved position may now be offscreen.
+        let screens = [CGRect(x: -1860, y: 0, width: 1860, height: 1056),
+                       CGRect(x: 0, y: 76, width: 1440, height: 796),
+                       CGRect(x: 10, y: 900, width: 1210, height: 840)]
+        let size = CGSize(width: 206, height: 172)
+        let origin = CGPoint(x: -1500, y: 500)
+        XCTAssertEqual(PetGeometry.containedOrigin(origin, size:size, in:screens[0]), origin)
+        XCTAssertEqual(PetGeometry.containedOrigin(origin, size:size, in:screens[1]), CGPoint(x:0,y:500))
+        for screen in screens {
+            for x in [-10000, screen.minX, screen.midX, screen.maxX, 10000] {
+                for y in [-10000, screen.minY, screen.midY, screen.maxY, 10000] {
+                    let safe = PetGeometry.containedOrigin(CGPoint(x:x,y:y), size:size, in:screen)
+                    XCTAssertTrue(screen.contains(CGRect(origin:safe, size:size)))
+                    XCTAssertEqual(PetGeometry.containedOrigin(safe, size:size, in:screen), safe)
+                }
+            }
+        }
+    }
+
+    func testPilotCornerPullStillWorksAtClampedEdges() {
+        let screen = CGRect(x:-900, y:52, width:900, height:700)
+        let size = CGSize(width:206,height:172)
+        var path = PetDragPath(start: CGPoint(x:screen.midX, y:screen.midY))
+        let safe = PetGeometry.containedOrigin(CGPoint(x:1800,y:-500), size:size, in:screen)
+        let pet = CGRect(origin:safe,size:size)
+        XCTAssertEqual(pet.maxX, screen.maxX)
+        XCTAssertEqual(pet.minY, screen.minY)
+        XCTAssertEqual(path.finish(pet:pet, screen:screen).gesture, .cornerPull)
+    }
+
+    func testPilotSpeechAndTailStayInsideVisiblePartOfWindow() {
+        let visible = CGRect(x:93, y:35, width:230, height:200)
+        for x in [-200, 100, 500] {
+            for y in [-100, 60, 450] {
+                let card = CGRect(x:x,y:y,width:200,height:80)
+                let safe = PetGeometry.containedBubble(card, tail:16, in:visible)
+                XCTAssertEqual(safe.size,card.size)
+                XCTAssertTrue(visible.contains(safe))
+                XCTAssertLessThanOrEqual(safe.maxY + 16, visible.maxY)
+            }
+        }
+        let tooTall = CGRect(x:0,y:0,width:200,height:190)
+        XCTAssertTrue(PetGeometry.containedBubble(tooTall, tail:16, in:visible).isEmpty)
+        XCTAssertTrue(PetGeometry.containedBubble(tooTall, tail:16, in:.null).isEmpty)
+    }
+
     func testDraggingFarOffAnyEdgeLeavesCharacterGrabbable() {
         let screen = CGRect(x: -1920, y: 50, width: 1920, height: 1080)
         let size = CGSize(width: 190, height: 250)

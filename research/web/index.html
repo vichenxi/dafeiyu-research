@@ -1,14 +1,17 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>大肥鱼 · 观察手记</title><link rel="stylesheet" href="style.css"><script defer src="app.js"></script></head>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="referrer" content="same-origin"><meta name="viewport" content="width=device-width, initial-scale=1"><title>大肥鱼 · 观察手记</title><link rel="stylesheet" href="style.css"><script defer src="app.js"></script></head>
 <body><aside>
 <div class="brand"><span class="seal">鲸</span><div>大肥鱼<small>观察手记</small></div></div>
 <nav aria-label="后台导航"><button data-page="home" aria-current="page"><i>◷</i>状态总览</button><button data-page="events"><i>≡</i>交互时间线</button><button data-page="affect"><i>❋</i>情绪与人格</button><button data-page="life"><i>☷</i>生活手记</button><button data-page="settings"><i>⚙</i>对话接口</button></nav>
 <div class="railfoot"><span class="dot"></span> 本机研究后台</div></aside>
 <main><header><div><div id="date"></div><h1 id="heading">状态总览</h1></div><span id="connection" role="status">正在连接</span></header>
 <section id="home">
-<div class="topgrid"><article class="portrait"><div><p class="caption">桌面角色</p><h2>大肥鱼</h2><p id="pose">读取中</p></div><img src="fish.webp" alt="大肥鱼的默认立绘"></article>
+<div class="topgrid"><article class="portrait"><div><p class="caption">桌面角色</p><h2>大肥鱼</h2><p id="pose">读取中</p><small id="roamStatus" class="caption"></small></div><img src="fish.webp" alt="大肥鱼的默认立绘"></article>
 <article class="card"><h2>此刻的心情</h2><div class="valence-gauge"></div><p id="mood" class="mood-context"></p><div id="homeThought" hidden><h3>最近记录的想法</h3><p></p><small></small></div><div id="homePad" class="pad"></div></article></div>
-<div class="stats"><div title="触摸、拖动、投喂、打盹、戳鼻泡、开始陪玩和拖动饭碗的合计">参与者动作<strong id="human">—</strong></div><div>漫游出发<strong id="trips">—</strong></div><div>今日生活片段<strong id="total">—</strong></div></div>
+<div class="stats"><div title="触摸、拖动、投喂、打盹、戳鼻泡、开始陪玩和拖动饭碗的合计">参与者动作<strong id="human">—</strong></div><div title="每次准备散步计一次，含手动发起和未能出发。一趟全屏小跑只计一次。">散步计划<strong id="trips">—</strong></div><div>今日生活片段<strong id="total">—</strong></div></div>
+<details class="card checks"><summary>运行检查 <span id="healthSummary"></span></summary>
+<p id="studyInfo" class="note"></p><p id="attentionInfo" class="note"></p><div id="healthRows"></div>
+<div class="bar"><small>请求状态仅反映本次运行与当前配置，刷新页面不会联系模型。</small><button class="link" data-to="settings">检查接口 →</button></div></details>
 <article class="card"><div class="bar"><h2>今天的生活片段</h2><button class="link" id="homeTimeline">查看时间线 →</button></div><div id="recent"></div></article>
 </section>
 <section id="events" hidden>
@@ -17,8 +20,16 @@
 <label class="moment-search">查找片段<input id="query" type="search" placeholder="搜索行为、心情或想法"></label>
 <label class="thought-filter"><input id="withThought" type="checkbox">只看有想法的片段</label>
 </div>
+<div class="privacy-tools">
+<details id="privacy"><summary>记录与导出 · <span id="excludedCount">管理已排除的片段</span></summary>
+<p>排除后，片段及其关联记录会从时间线、统计、后续日记素材和 CSV、JSON 导出中隐藏。引用这些记录的日记也会隐藏。可在这里恢复。</p>
+<p>本机数据库保留原件，请勿直接分享数据库。已下载的文件、已发给模型的内容和已有心情变化不会撤回。</p>
+<p>在桌面鲸菜单中可暂停、恢复或删除全部试记。暂停期间仍计算试记天数，到期自动停记。</p>
+<div id="excludedList"></div></details>
+<p id="privacyFeedback" role="status"></p>
+</div>
 <article class="card"><div class="bar"><h2>生活时间线</h2><small id="nrows"></small></div><div id="refNotice" hidden><span></span> <button id="clearRef" class="link">查看当天全部</button></div><div id="rows"></div><button id="moreMoments" class="tick-button" hidden>查看更多片段</button></article>
-<details class="raw-exports" id="rawExports"><summary>下载原始记录</summary>
+<details class="raw-exports" id="rawExports"><summary>下载记录（自动略过已排除片段）</summary>
 <div><span>所选日期</span><a id="dayCSV" download>CSV</a><a id="dayJSON" download>JSON</a></div>
 <div><span>全部日期</span><a href="events.csv" download>CSV</a><a href="events.json" download>JSON</a></div>
 </details></section>
@@ -29,25 +40,50 @@
 <article class="card"><div class="bar"><h2>最近的生活决定</h2><button id="runLife" class="tick-button" disabled>现在过一个节拍</button></div>
 <p id="lifeState"></p><div id="currentDecision"></div><p id="lifeClock" class="note"></p>
 <p id="lifeFeedback" role="status"></p></article>
+<article class="card" id="pastimes">
+<div class="bar"><h2>她的日常</h2><span id="hobbyStatus" class="caption"></span></div>
+<div class="hobby-grid">
+<section><div class="hobby-title"><img src="reading.webp" alt=""><div><h3>潮汐邮局</h3><span id="bookPage"></span></div></div>
+<p id="passage">一本只有退潮时才寄得出去的故事书。</p><button class="tick-button" data-hobby="reading">翻一页</button></section>
+<section><div class="hobby-title"><img src="gaming.webp" alt=""><div><h3>接星星</h3><span id="gameBest"></span></div></div>
+<p id="lastGame">三条跑道，八颗星星。看看她这局能接住几颗。</p><button class="tick-button" data-hobby="gaming">让她玩一局</button></section>
+<section><div class="hobby-title"><img src="journaling.webp" alt=""><div><h3>随手记</h3><span>她写给自己的几句话</span></div></div>
+<p id="lastNote">小本子的这一页还是空的。</p><button class="tick-button" data-hobby="journaling">写一则</button></section>
+</div>
+<details id="notesHistory" hidden><summary>前几则随手记</summary><div id="olderNotes"></div></details>
+<p class="note">书签、分数和最近五则随手记暂存在本次运行中。试记开启时，活动也会进入时间线。下方的模型日记单独授权。</p>
+<div class="hobby-lookup">
+<div class="bar"><h3>今天的天文小知识</h3><button class="link" id="toggleKnowledge">允许联网查知识</button></div>
+<p id="knowledgeConsent" class="note">允许后会向香港天文台查询香港的日月出没时间，自动查阅至少间隔两小时。只请求公开日期和数据类别，不发送你的位置、聊天、日记、研究记录或 API 密钥。服务可见网络地址。</p>
+<p id="lookupNotice" role="status"></p>
+<div id="lookupResult" hidden><p id="factText"></p><a id="factLink" target="_blank" rel="noreferrer noopener"></a></div>
+<button class="tick-button" data-hobby="knowledge" hidden>查一条</button>
+</div>
+<p id="hobbyFeedback" role="status"></p>
+</article>
 <article class="card"><div class="bar"><h2>今天的行为日志</h2><button id="allBehaviors" class="link">查看完整时间线 →</button></div><div id="behaviors"></div></article>
-<article class="card"><h2>大肥鱼的日记</h2><p class="note">开启后，鱼会在研究时区 23:00 后用自己的口吻写日记。恢复运行时可补写有记录的日子。写作只向已授权的模型发送角色设定和当天的动作摘要。</p>
+<article class="card"><h2>大肥鱼的日记</h2><p id="diaryHint" class="note">开启后，大肥鱼会在研究时区 23:00 后写日记。最后一天会提前尝试，试记结束后停写。写作只向已授权的模型发送角色设定和当天的动作摘要。</p>
 <div class="actions"><button id="enableDiary">启用模型写作</button><button id="writeDiary">写今天的日记</button><button id="disableDiary">停止写作</button></div><p id="diaryFeedback" role="status"></p><div id="diaryEntries"></div></article>
 <article class="card life-controls"><h2>生活节拍设置</h2><div class="tick-consent"><h3>用模型决定下一步</h3><p id="lifeDisclosure" class="note">开启后，每次请求会向所选模型发送大肥鱼的名字和人格设定、模拟情绪与心境（含 PAD 数值）、当前小时、当前动画和陪玩状态、上一次生活决定，以及近期各类互动的次数。对话原文和鼠标坐标不在发送范围内。此授权仅用于当前服务的生活节拍。</p>
 <div class="actions"><button id="enableLife" aria-describedby="lifeDisclosure" disabled>启用模型生活节拍</button><button id="disableLife" disabled>切回本地节拍</button><button class="link" data-to="settings">查看接口设置</button></div>
 <p id="lifeNote" class="note"></p></div>
-<div class="tick-consent"><h3>陪玩回看</h3><p id="playReviewDisclosure" class="note">点击后，大肥鱼会向后台配置的 DeepSeek 发送一次请求。模型会收到角色设定、这一局各类互动的次数，以及陪玩结束时的模拟情绪、心境、时段和动作状态。自动生活节拍使用上方的独立开关。</p>
+<div class="tick-consent"><h3>陪玩回看</h3><p id="playReviewDisclosure" class="note">点击后，大肥鱼会向后台配置的服务 发送一次请求。模型会收到角色设定、这一局各类互动的次数，以及陪玩结束时的模拟情绪、心境、时段和动作状态。自动生活节拍使用上方的独立开关。</p>
 <div class="actions"><button id="reviewPlay" aria-describedby="playReviewDisclosure" disabled>回看上一局饭碗</button></div></div>
 </article></section>
 <section id="settings" hidden><form id="providerForm" class="card config">
-<h2>连接 DeepSeek</h2><p class="note" id="keyState">正在读取配置…</p>
+<h2 id="providerHeading">连接 DeepSeek</h2><p class="note" id="keyState">正在读取配置…</p>
 <fieldset id="providerFields" disabled>
 <label>服务地址<input id="providerBase" type="url" required value="https://api.deepseek.com" autocomplete="off"></label>
 <label>模型名称<input id="providerModel" required value="deepseek-flash" list="models" maxlength="96"><datalist id="models"><option value="deepseek-flash"></option><option value="deepseek-v4-pro"></option></datalist></label>
 <label>API 密钥<input id="providerKey" type="password" maxlength="512" autocomplete="new-password" placeholder="输入密钥"></label>
 <label>补充说话偏好（可选）<textarea id="providerStyle" rows="2" maxlength="600" placeholder="例如：平时回一两句，我追问时再展开。"></textarea></label>
-<label class="check"><input id="allowChat" type="checkbox"><span>允许以此密钥连接 <strong id="providerHost">api.deepseek.com</strong>。发送内容包括我写的消息、最近六轮对话、角色设定和大肥鱼当前的模拟状态。</span></label>
+<label class="check"><input id="allowChat" type="checkbox"><span>允许以此密钥连接 <strong id="providerHost">api.deepseek.com</strong>。<span id="chatDisclosure">发送内容包括我写的消息、最近六轮对话、我选择回复的气泡、角色设定和大肥鱼当前的模拟状态。</span></span></label>
+<div id="pilotChatOptions" hidden><label class="check"><input id="pilotChat" type="checkbox"><span id="pilotChatLabel">允许联网聊天。</span></label></div>
 <label class="check"><input id="logChat" type="checkbox"><span>本地试记开启时记录对话事件、模型与人格版本。研究时间线仅显示元数据。</span></label>
-<p class="note">聊天原文留在本次窗口，关闭窗口或保存接口设置时清空。测试连接只向服务查询模型列表。</p>
-<div class="actions"><button type="submit" class="primary">保存设置</button><button id="testProvider" type="button">测试已保存连接</button><button id="removeProvider" type="button">移除密钥与设置</button></div>
+<p class="note">聊天原文留在本次窗口，关闭窗口或保存接口设置时清空。停用联网、移除密钥或更改服务地址后，需要重新授权节拍和日记。</p>
+<div class="actions"><button type="submit" class="primary">保存设置</button><button id="testProvider" type="button">查询模型列表</button><button id="removeProvider" type="button">移除密钥与设置</button></div>
+<h3>接口自检</h3>
+<p class="note" id="probeDisclosure">每项测试各发一次请求，可能产生少量费用。只使用虚构素材，结果显示在「运行检查」中。自检不会改变心情、生成日记或写入试记。</p>
+<div class="actions" role="group" aria-describedby="probeDisclosure"><button id="testChatProvider" type="button">测试对话</button><button id="testLifeProvider" type="button">测试生活节拍</button><button id="testDiaryProvider" type="button">测试日记</button></div>
 </fieldset><p id="providerNote" role="status" aria-live="polite"></p></form></section>
 <p class="error" id="error" role="alert"></p></main></body></html>

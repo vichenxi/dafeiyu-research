@@ -1,9 +1,9 @@
 {
   "id": "blue-whale.baseline",
-  "version": "2.7-alma-valence",
+  "version": "2.8-alma-gestures",
   "name": "大肥鱼",
   "description": "蓝色鲸鱼娘，惦记饭点，爱面子。逛到鼠标旁会撒娇，摸头摸急了也会闹脾气。犯困时先揉眼睛，再打个哈欠。",
-  "strollInterval": 26,
+  "strollInterval": 240,
   "briskStrollArousalDelta": 0.08,
   "angerThreshold": 0.35,
   "emotionClips": {"liking": "head_pat", "joy": "click_happy", "hope": "look_around", "surprise": "startled", "relief": "idle_stretch", "satisfaction": "hum", "dependency": "dependency", "anger": "angry", "drowsiness": "sleepy", "welcome": "welcome", "irritation": "angry", "disappointment": "idle", "fear": "startled"},

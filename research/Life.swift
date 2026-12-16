@@ -1,12 +1,12 @@
 import Foundation
 
 enum LifeActivity: String, CaseIterable {
-    case dreaming, exploring, resting, anticipating
+    case dreaming, exploring, resting, anticipating, reading, gaming, journaling
     var emotion: String {
         switch self {
-        case .dreaming, .resting: return "relief"
-        case .exploring: return "joy"
-        case .anticipating: return "hope"
+        case .dreaming, .resting, .journaling: return "relief"
+        case .exploring, .gaming: return "joy"
+        case .anticipating, .reading: return "hope"
         }
     }
     var label: String {
@@ -15,6 +15,9 @@ enum LifeActivity: String, CaseIterable {
         case .exploring: return "东张西望"
         case .resting: return "歇一会儿"
         case .anticipating: return "惦记下一件小事"
+        case .reading: return "读《潮汐邮局》"
+        case .gaming: return "自己玩接星星"
+        case .journaling: return "写随手记"
         }
     }
 }
@@ -38,6 +41,12 @@ struct LifeClock {
         default: break
         }
         if valence < -0.2 { choices.append(.resting) }
+        if !night {
+            choices += [.reading, .reading, .journaling]
+            if valence >= -0.1 { choices += [.gaming, .gaming] }
+            if hour >= 19 { choices.append(.journaling) }
+            if let activity { choices.removeAll { $0 == activity } }
+        }
         let current: LifeActivity = night ? .dreaming : choices.randomElement()!
         next = now.addingTimeInterval(night ? 4 * 3600 : Double.random(in: 900...2700))
         activity = current

@@ -4,29 +4,47 @@ import Foundation
 /// Only the schedule survives relaunch. An invitation belongs to the current pet window.
 final class PlayInvitation {
     private static let scheduleKey = "fish.routine.playInvitation"
-    private static let cooldown: TimeInterval = 90 * 60
-    private static let deadline: TimeInterval = 120 * 60
+    static let choices = [60,120,240,0]
+    private(set) var minutes: Int
+    var isEnabled: Bool { minutes > 0 }
+    private var cooldown: TimeInterval { deadline * 0.75 }
+    private var deadline: TimeInterval { Double(minutes * 60) }
     private static let attemptSpacing: TimeInterval = 10 * 60
-    private static let responseWindow: TimeInterval = 120
+    static let responseWindow: TimeInterval = 120
     private let defaults: UserDefaults?
     private var cycleStart: Date
     private var nextAttempt: Date
     private var invitedAt: Date?
-    var nextDeadline: Date { cycleStart.addingTimeInterval(Self.deadline) }
+    var nextDeadline: Date { cycleStart.addingTimeInterval(deadline) }
 
     init(defaults: UserDefaults? = .standard, now: Date = Date()) {
         self.defaults = defaults
         let saved = defaults?.dictionary(forKey: Self.scheduleKey) as? [String:Date]
+        let stored = defaults?.object(forKey:Self.scheduleKey + ".minutes") as? Int
+        minutes = stored.flatMap { Self.choices.contains($0) ? $0 : nil } ?? 120
         cycleStart = saved?["cycleStart"] ?? now
-        nextAttempt = saved?["nextAttempt"] ?? cycleStart.addingTimeInterval(Self.cooldown)
+        nextAttempt = saved?["nextAttempt"] ?? cycleStart.addingTimeInterval(Double(minutes * 45))
         if saved == nil { saveSchedule() }
+    }
+
+    /// A deliberate frequency change starts a new cycle. Re-enabling after a
+    /// long break never consumes a backlog or immediately asks for play.
+    func setMinutes(_ value: Int, at now: Date) {
+        guard Self.choices.contains(value), value != minutes else { return }
+        minutes = value
+        defaults?.set(value,forKey:Self.scheduleKey + ".minutes")
+        dismiss()
+        cycleStart = now
+        nextAttempt = now.addingTimeInterval(cooldown)
+        saveSchedule()
     }
 
     /// Call when the fish can actually show the invitation. Missed cycles never queue.
     func requestDue(at now: Date, approached: Bool, roll: Double) -> Bool {
+        guard isEnabled else { return false }
         let elapsed = now.timeIntervalSince(cycleStart)
-        guard elapsed >= Self.cooldown else { return false }
-        if elapsed < Self.deadline {
+        guard elapsed >= cooldown else { return false }
+        if elapsed < deadline {
             guard approached, now >= nextAttempt else { return false }
             if !(0..<0.2).contains(roll) {
                 nextAttempt = now.addingTimeInterval(Self.attemptSpacing)
@@ -36,7 +54,7 @@ final class PlayInvitation {
         }
         invitedAt = now
         cycleStart = now
-        nextAttempt = now.addingTimeInterval(Self.cooldown)
+        nextAttempt = now.addingTimeInterval(cooldown)
         saveSchedule()
         return true
     }

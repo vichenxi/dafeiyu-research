@@ -4,6 +4,7 @@ let root = FileManager.default.temporaryDirectory.appendingPathComponent("fish-p
 let card = try Data(contentsOf:URL(fileURLWithPath:"research/persona.json"))
 let clips: Set<String> = ["meal_rice","idle","head_pat","poke","tail","dragging","dragging_release","eat_token","nap","stroll_walk","stroll_run","click_happy","look_around","startled","idle_stretch","hum","dependency","angry","sleepy","yawn","welcome","blanket_sleep"]
 let baseline = try Persona(data:card,clips:clips)
+precondition(baseline.card.strollInterval == 240)
 var now = Date(timeIntervalSince1970:1_800_000_000)
 let journal = try Journal(folder:root,clock:{ now })
 func mustFail(_ f: () throws -> PlayRound, code:String) throws {
@@ -83,4 +84,18 @@ let context = LifeTickContext(persona:replay.persona,previous:nil,hour:19,intera
 let messages = try context.messages()
 let payload = try JSONSerialization.jsonObject(with:Data(messages[1]["content"]!.utf8)) as! [String:Any]
 precondition(payload["valence"] == nil && (payload["emotions"] as? [String:Double])?["joy"] == historicalJoy)
-print("PASS: round causality, duplicate catches, observed joy and decay, reopened enrollment, pause and age boundaries, mismatch rejection, archived 2.6 joy-only review")
+let signedCard = try Data(contentsOf:URL(fileURLWithPath:"research/legacy/persona-2.7.json"))
+let signed = try Persona(data:signedCard,clips:clips)
+precondition(signed.card.version == "2.7-alma-valence" && signed.card.strollInterval == 26)
+var earlier = signed
+let priorJournal = try Journal(folder:root.appendingPathComponent("signed-trial"),clock:{ now })
+try priorJournal.enroll(state:"idle")
+let priorStart = try priorJournal.record(.playStarted,"idle","idle")!
+_ = try catchBowl(start:priorStart,journal:priorJournal,fish:&earlier)
+let priorEnd = try priorJournal.record(.playEnded,"idle","idle",parent:priorStart)!
+let signedReplay = try PlayRound.latest(journal:priorJournal,baseline:baseline,now:now) { version in
+    version == signed.card.version ? signed : nil
+}
+precondition(signedReplay.source == priorEnd && signedReplay.persona.revision == signed.revision)
+precondition(signedReplay.persona.valence == earlier.valence)
+print("PASS: round causality, duplicate catches, observed joy and decay, reopened enrollment, pause and age boundaries, mismatch rejection, archived 2.6 and 2.7 reviews")
